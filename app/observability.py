@@ -12,7 +12,7 @@ from app.prompts import load_prompt
 log = logging.getLogger('scout.observability')
 
 # local file in prompts/  ->  prompt name in Langfuse
-PROMPTS = {'coordinator': 'coordinator', 'scout': 'scout-agent'}
+PROMPTS = {'coordinator': 'coordinator', 'scout': 'scout-agent', 'answer': 'answer-agent', 'visual': 'visual-agent'}
 _versions: dict[str, int] = {}
 
 
@@ -93,7 +93,7 @@ def _text_of(content) -> str:
     return content if isinstance(content, str) else ''.join(b.get('text', '') for b in content if isinstance(b, dict))
 
 
-_GRAPH_NODES = {'model', 'tools'}  # LangGraph's own steps; the model call and the tool call inside them are what matter
+_GRAPH_NODES = {'model', 'tools', 'RelayAnswer.before_model'}  # the graph's own steps; the model call and the tool call inside them are what matter
 
 
 @lru_cache

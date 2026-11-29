@@ -1,8 +1,9 @@
 import json
 import logging
+import time
 import uuid
 
-from groq import BadRequestError
+from groq import APIConnectionError, BadRequestError, InternalServerError, RateLimitError
 from langchain.agents.middleware import AgentMiddleware, ModelResponse, ModelRetryMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_groq import ChatGroq
@@ -13,12 +14,79 @@ from app import config
 log = logging.getLogger('scout.llm')
 
 
-def get_llm(name: str | None = None) -> ChatGroq:
-    """`name` is what the model call is called in Langfuse, so each agent's calls can be told apart."""
+def _chat(name: str | None, key: str, retries: int, model: str | None = None, timeout: float = 60) -> ChatGroq:
+    return ChatGroq(model=model or config.LLM_MODEL, api_key=key, temperature=0,
+                    reasoning_effort=config.LLM_REASONING_EFFORT, max_retries=retries, timeout=timeout, name=name)
+
+
+def get_llm(name: str | None = None, model: str | None = None, retries: int | None = None, timeout: float = 60) -> ChatGroq:
+    """`name` is what the model call is called in Langfuse, so each agent's calls can be told apart.
+    With a backup key the first key is not waited on: a refused call goes straight to the backup (BackupKey).
+    `model` is LLM_MODEL unless given; `retries` and `timeout` are for a call nobody should be kept waiting for."""
     if not config.GROQ_API_KEY:
         raise RuntimeError('GROQ_API_KEY is not set. Add it to .env (see .env.example).')
-    return ChatGroq(model=config.LLM_MODEL, api_key=config.GROQ_API_KEY, temperature=0,
-                    reasoning_effort=config.LLM_REASONING_EFFORT, max_retries=2, timeout=60, name=name)
+    if retries is None:
+        retries = 0 if config.GROQ_API_KEY_BACKUP else 2
+    return _chat(name, config.GROQ_API_KEY, retries, model, timeout)
+
+
+REST_SECONDS, LONGEST_REST = 60.0, 3600.0
+_first_key_rests_until = 0.0  # shared by all agents: they use the same key, so they share its limit
+
+
+def _rest_seconds(error: RateLimitError) -> float:
+    """How long Groq says to wait (its retry-after header)."""
+    try:
+        return min(max(float(error.response.headers.get('retry-after')), 1.0), LONGEST_REST)
+    except (TypeError, ValueError):
+        return REST_SECONDS
+
+
+class BackupKey(AgentMiddleware):
+    """When Groq refuses a call because the first key's free limit is used up (429), the same call is made again with
+    GROQ_API_KEY_BACKUP, so the person sees no error. The first key then rests for as long as Groq says, and calls go straight
+    to the backup; if the backup is refused in that time, the first key is tried anyway. An unreachable server also moves the call
+    to the backup, because the first key is no longer retried by the client. It must be the last middleware (closest to the model),
+    so it changes the key of the request the other middleware settled on. Groq counts each model's limit on its own, so only
+    LLM_MODEL, the model the main agents share, makes the first key rest or waits out that rest; another model asks the first key
+    each time. `retries` is how often the client tries again on the backup key."""
+
+    def __init__(self, retries: int = 2):
+        super().__init__()
+        self.retries = retries
+
+    def wrap_model_call(self, request, handler):
+        global _first_key_rests_until
+        if not config.GROQ_API_KEY_BACKUP or not isinstance(request.model, ChatGroq):
+            return handler(request)
+        main = request.model.model_name == config.LLM_MODEL
+
+        def on_backup():
+            model = _chat(request.model.name, config.GROQ_API_KEY_BACKUP, self.retries, request.model.model_name,
+                          request.model.request_timeout)
+            return handler(request.override(model=model.model_copy(update={'reasoning_effort': request.model.reasoning_effort})))
+
+        if main and time.monotonic() < _first_key_rests_until:
+            try:
+                return on_backup()
+            except (RateLimitError, InternalServerError, APIConnectionError):
+                return handler(request)
+        try:
+            return handler(request)
+        except RateLimitError as error:
+            if main:
+                rest = _rest_seconds(error)
+                _first_key_rests_until = time.monotonic() + rest
+                log.warning('the first Groq key reached its limit: using the backup key for %.0f seconds', rest)
+            else:
+                log.warning('the first Groq key reached the limit of %s: using the backup key', request.model.model_name)
+        except (InternalServerError, APIConnectionError) as error:
+            log.warning('the model call failed (%s): trying the backup key', type(error).__name__)
+        return on_backup()
+
+
+def backup_key(retries: int = 2) -> BackupKey:
+    return BackupKey(retries)
 
 
 RETRYABLE_CODES = ('output_parse_failed', 'tool_use_failed')
@@ -43,6 +111,18 @@ def _failed_generation(error: BadRequestError) -> str | None:
     return text.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip() if isinstance(text, str) else None
 
 
+def _unwrapped(text: str) -> str:
+    """The report itself, when the model wrote it wrapped as the tool call it should have made: {"name": ..., "arguments": ...}."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if not (isinstance(data, dict) and 'arguments' in data and data.keys() <= {'name', 'arguments'}):
+        return text
+    inner = data['arguments']
+    return inner if isinstance(inner, str) else json.dumps(inner)
+
+
 class RecoverStructuredReply(AgentMiddleware):
     """The agent is forced to answer with its structured report (a tool call). gpt-oss sometimes writes that report as plain text
     instead; Groq then answers 400 `tool_use_failed` and returns the text in `failed_generation`. Retrying the same request can fail
@@ -64,7 +144,7 @@ class RecoverStructuredReply(AgentMiddleware):
         if not text or len(specs) != 1 or not (isinstance(specs[0].schema, type) and issubclass(specs[0].schema, BaseModel)):
             return None
         try:
-            reply = specs[0].schema.model_validate_json(text)
+            reply = specs[0].schema.model_validate_json(_unwrapped(text))
         except (ValidationError, ValueError, json.JSONDecodeError):
             return None  # not a report: let the retry middleware ask again
         call_id = f'call_recovered_{uuid.uuid4().hex[:12]}'

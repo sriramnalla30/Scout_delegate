@@ -15,13 +15,16 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from app import access, auth, config, location, observability, places, searches, store
+from app import access, auth, config, location, observability, places, screen, searches, store
 from app.coordinator import forget_thread, pending_kind, stream_events, thread_state
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 FILES = {'/': ('index.html', 'text/html'), '/config.js': ('config.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'),
          '/style.css': ('style.css', 'text/css'), '/places.js': ('places.js', 'text/javascript'), '/places.css': ('places.css', 'text/css'),
-         '/auth.js': ('auth.js', 'text/javascript'), '/auth.css': ('auth.css', 'text/css')}
+         '/auth.js': ('auth.js', 'text/javascript'), '/auth.css': ('auth.css', 'text/css'),
+         '/panel.js': ('panel.js', 'text/javascript'), '/panel.css': ('panel.css', 'text/css'),
+         '/boxes.js': ('boxes.js', 'text/javascript'), '/boxes.css': ('boxes.css', 'text/css'),
+         '/car.js': ('car.js', 'text/javascript'), '/car.css': ('car.css', 'text/css')}
 THREAD_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
 logger = logging.getLogger('scout.server')
 
@@ -236,12 +239,15 @@ async def chat(request: Request):
         return JSONResponse({'error': 'Write a message of 1 to 1000 characters.'}, status_code=400)
     if not auth.claim_thread(thread_id, user['id']):  # a conversation belongs to the account that started it
         return JSONResponse({'error': 'This chat belongs to another account.'}, status_code=403)
-    extra = {}  # only an answer to ask_browser carries more than the message
+    extra = {}  # what a turn carries besides the message: only what this request really brought
     if answers_browser:
         if await asyncio.to_thread(pending_kind, thread_id) != 'browser':
             return JSONResponse({'error': 'The app is not waiting for a location.'}, status_code=409)
         position = location.clean(body.get('location'))  # a value that is not a usable position counts as "could not find you"
         extra = {'position': position, 'position_error': None if position else str(body.get('location_error') or 'unavailable')[:20]}
+    on_page = screen.clean(body.get('screen'))  # the places the page shows and their order; a bad value is left out, never refused
+    if on_page:
+        extra['screen'] = on_page
 
     def events():
         try:

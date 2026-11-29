@@ -5,14 +5,20 @@ ask_browser    pauses the graph and asks the person's browser for their position
 geocode        turns "Area, City" into a map pin (latitude and longitude) by searching Google Maps
 search_places  runs the Google Maps search (the gosom scraper) around that pin and stores the full results
 scout_agent    runs the scout sub-agent (geocode, then search_places) and returns its structured result
+answer_agent   hands a question about places already found in this chat to the answer sub-agent, whose reply goes to the person
 """
+import logging
 import math
 
+from groq import APIError, RateLimitError
+from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 from langgraph.config import get_config, get_stream_writer
 from langgraph.types import interrupt
 
 from app import location, maps_pin, searches
+
+log = logging.getLogger('scout.tools')
 
 MAX_KM_FROM_CITY = 50  # the longest real hop in the test set (Whitefield) was 18 km
 
@@ -42,10 +48,11 @@ def _km(a: dict, b: dict) -> float:
 
 
 @tool
-def geocode(area: str, city: str, country: str = 'India') -> dict:
+def geocode(area: str, city: str, country: str | None = 'India') -> dict:
     """Look up the map pin (latitude and longitude) of an area inside a city.
     Returns {"lat", "lng", "display_name", "km_from_city_centre"}, or {"error"} when the
     area is not found or lands far from the city (probably a different place with the same name)."""
+    country = country or 'India'  # null is allowed so that Groq does not refuse the call; it means the default
     same = area.strip().lower() == city.strip().lower()
     hit, centre = maps_pin.lookup(f'{area}, {city}, {country}', f'{city}, {country}')
     if 'error' in hit:
@@ -61,12 +68,12 @@ def geocode(area: str, city: str, country: str = 'India') -> dict:
 
 
 @tool(response_format='content_and_artifact')
-def search_places(query: str, lat: float, lng: float, radius_m: int | None = None, lang: str = 'en') -> tuple[dict, dict]:
+def search_places(query: str, lat: float, lng: float, radius_m: int | None = None, lang: str | None = 'en') -> tuple[dict, dict]:
     """Search for the places a list query finds around a map pin, for example "gyms in Koramangala Bangalore".
     lat and lng are the pin that geocode returned. radius_m is set only when the person gave a distance.
     Returns {"search_id", "count", "top"} or {"error"}. The full results are stored and shown to the person by the app;
     you only get the count and the best few."""
-    result = searches.perform(query, lat, lng, radius_m, lang)
+    result = searches.perform(query, lat, lng, radius_m, lang or 'en')  # null means the default, as in geocode
     if not result['ok']:
         return {'error': result['message']}, result
     return {k: result[k] for k in ('search_id', 'count', 'cached', 'highlights', 'top')}, result
@@ -85,13 +92,18 @@ def _thread_id() -> str | None:
         return None
 
 
+def _log_stop(what: str, error: Exception) -> None:
+    """A Groq error is the model's own failure and its type says enough. Anything else may be a bug, so its traceback is kept."""
+    log.warning('%s stopped with %s', what, type(error).__name__, exc_info=None if isinstance(error, APIError) else error)
+
+
 @tool
 def scout_agent(request: str) -> dict:
     """Hand a place request to the scout agent. It finds the map pin, searches for places and returns
     {"status": "ready" | "needs_input" | "failed", ...}. With ready it also returns what the search found
     (the app shows the full results). With needs_input it returns the question to ask the person.
     Pass everything the person said so far."""
-    from app.scout_agent import complete, finalize, get_scout_agent, position_line  # imported here to avoid a circular import
+    from app.scout_agent import complete, finalize, get_scout_agent, position_line, rescue, saved_searches  # imported here to avoid a circular import
 
     writer = get_stream_writer()  # lets the UI show what the sub-agent does inside this tool call
     # What the app knows about the person's position: the scout model is told one line about it, never the numbers.
@@ -99,21 +111,59 @@ def scout_agent(request: str) -> dict:
     position, device = location.state(thread), location.current(thread)
     line = position_line(position)
     seen, final = 0, {}
-    for state in get_scout_agent().stream({'messages': [{'role': 'user', 'content': request + (f'\n\n{line}' if line else '')}]}, stream_mode='values'):
-        for message in state['messages'][seen:]:
-            if message.type == 'ai' and message.tool_calls:
-                for call in message.tool_calls:
-                    if call['name'] != 'Report':  # the structured-output pseudo-tool is not a real step
-                        writer({'agent': 'scout', 'kind': 'tool_call', 'name': call['name'], 'args': call['args']})
-            elif message.type == 'tool' and message.name != 'Report':
-                writer({'agent': 'scout', 'kind': 'tool_result', 'name': message.name, 'content': _text(message.content)[:300]})
-        seen = len(state['messages'])
-        final = state
+    error = None
+    try:
+        for state in get_scout_agent().stream({'messages': [{'role': 'user', 'content': request + (f'\n\n{line}' if line else '')}]}, stream_mode='values'):
+            for message in state['messages'][seen:]:
+                if message.type == 'ai' and message.tool_calls:
+                    for call in message.tool_calls:
+                        if call['name'] != 'Report':  # the structured-output pseudo-tool is not a real step
+                            writer({'agent': 'scout', 'kind': 'tool_call', 'name': call['name'], 'args': call['args']})
+                elif message.type == 'tool' and message.name != 'Report':
+                    writer({'agent': 'scout', 'kind': 'tool_result', 'name': message.name, 'content': _text(message.content)[:300]})
+            seen = len(state['messages'])
+            final = state
+    except Exception as caught:  # a search that already ran must still reach the person
+        _log_stop('the scout agent', caught)
+        error = caught
+    messages = final.get('messages', [])
     structured = final.get('structured_response')
-    if structured is None:
-        return {'status': 'failed', 'problem': 'the scout agent returned no structured result'}
-    # the report is checked against what the tools really did (the pin, the search) before anyone sees it
-    result = complete(finalize(structured, position), final['messages'],
-                      notify=lambda args: writer({'agent': 'scout', 'kind': 'tool_call', 'name': 'search_places', 'args': args}), device=device)
+    if error is None and structured is not None:
+        # the report is checked against what the tools really did (the pin, the search) before anyone sees it
+        try:
+            result = complete(finalize(structured, position), messages,
+                              notify=lambda args: writer({'agent': 'scout', 'kind': 'tool_call', 'name': 'search_places', 'args': args}), device=device)
+        except Exception as caught:  # the check broke: what a search already stored must still reach the person
+            _log_stop('checking the scout report', caught)
+            result = rescue(messages)
+            if result is None:
+                raise
+    else:
+        result = rescue(messages)  # no report from the model: build it from the newest search that stored places
+        if result is None:
+            if error is None:
+                problem = 'scout_agent returned no structured result'
+            elif isinstance(error, RateLimitError):
+                problem = 'the model is rate-limited right now; wait a minute and try again'
+            elif isinstance(error, APIError):
+                problem = 'the model could not finish the report; please send the message again'
+            else:
+                raise error
+            result = {'status': 'failed', 'problem': problem}
+    saved = saved_searches(messages)
+    shown = (result.get('search') or {}).get('id')
+    if any(s['id'] != shown for s in saved):  # searches the report does not point at are not lost either
+        result = {**result, 'saved': saved}
     writer({'agent': 'scout', 'kind': 'result', 'data': result})
     return result
+
+
+@tool
+def answer_agent(question: str, runtime: ToolRuntime, search_ids: list[str] | None = None) -> dict:
+    """Hand the answer agent a question about places already found in this chat, or about this chat. It reads the saved search
+    results itself and its reply goes straight to the person. question: the person's question in one sentence that stands on its own.
+    search_ids: the search.id of each search it is about; leave it out for the newest one."""
+    from app.answer_agent import answer  # imported here, like the scout agent, to avoid a circular import
+
+    # what the person's page shows comes with this request (coordinator.stream_events), never from the model
+    return answer(question, runtime.state['messages'], search_ids, screen=(runtime.config.get('configurable') or {}).get('screen'))

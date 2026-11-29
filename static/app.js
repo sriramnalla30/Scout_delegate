@@ -7,9 +7,10 @@ const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') :
 // The server files chats under the account, so a signed-in person only ever sees their own history.
 const api = (path, options) => Auth.fetch(path, options);
 let threadId = newId(), waiting = false, busy = false, typingEl = null, locked = false, locating = null;  // locating: the open "asking your device" card
+let lastReply = null;  // this turn's reply on screen: the box of a `view` event goes under it
 // Live events are revealed one at a time so a person can follow them; reopening a saved chat skips the pacing.
 const REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const PAUSE = { thought: 900, tool_call: 1100, tool_result: 1100, sub: 950, interrupt: 300, browser: 300, message: 300, error: 300, done: 0 };
+const PAUSE = { thought: 900, tool_call: 1100, tool_result: 1100, sub: 950, interrupt: 300, browser: 300, message: 300, view: 300, error: 300, done: 0 };
 // "Near me": the coordinator asks the browser for the position. Chrome's own timeout starts only after the person taps Allow, so the page keeps its own clock.
 const LOCATE_BUTTON_MS = 10000, LOCATE_WAIT_MS = 12000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -86,8 +87,8 @@ async function openChat(id) {
   if (busy) return;
   let chat; try { const r = await api('/api/chats/' + id); if (!r.ok) throw Error(); chat = await r.json(); } catch (e) { return; }
   clearScreen(); threadId = id; current = chat; started(); syncSession(); setDrawer(false);
-  chat.log.forEach(e => { if (e.u !== undefined) { addUser(e.u); turnWork = ''; think('You asked', short(e.u, 120), 'turn'); } else handle(e.ev); });  // the timeline keeps every message's steps
-  thinkDone(); hideTyping();
+  chat.log.forEach(e => { if (e.u !== undefined) { addUser(e.u); typedStep(e.u); } else handle(e.ev); });  // handle() sets `waiting`, so a saved answer is told from a new query as it was live
+  thinkDone(); hideTyping(); if (typeof Panel !== 'undefined') Panel.finish();
   try { const s = await (await api('/api/thread/' + id)).json(); locked = !s.exists; waiting = !!s.waiting; } catch (e) { locked = true; }
   setBusy(false); renderHistory();
 }
@@ -111,7 +112,7 @@ function scrollDown() { window.scrollTo({ top: document.body.scrollHeight, behav
 // "Coordinator is thinking" card, and that card stays for the rest of the chat. A new chat brings "what Scout can do" back.
 function started() { $('.chatcol').classList.add('started'); $('.tracecol').classList.add('thinking'); }
 
-function addUser(text) { started(); const m = el('div', undefined, 'msg user'); m.append(el('div', text, 'bubble')); $('#thread').append(m); scrollDown(); }
+function addUser(text) { started(); lastReply = null; const m = el('div', undefined, 'msg user'); m.append(el('div', text, 'bubble')); $('#thread').append(m); scrollDown(); }
 // Every message of the agents has a heading that says what was done, so no message is just "Coordinator".
 // It is built from what the agents really did (the scout agent's report), never from reading the person's words.
 let turnWork = '';  // what the agents did for the message being shown: '' (nothing), 'found' or 'failed'
@@ -141,22 +142,26 @@ function askHead() {
 function replyHead() { return turnWork === 'found' ? HEAD.pick : turnWork === 'failed' ? HEAD.wrong : lastType ? ['💬', `About your “${lastType}” search`] : HEAD.hello; }
 function foundHead(data) {
   const a = data.args || {}, near = data.use_device_location || a.pin === 'device', n = data.search && data.search.count;
-  const kind = data.business_type || a.query || 'places', where = near ? ' around you' : data.area && data.city ? ` in ${data.area}, ${data.city}` : '';
+  const kind = data.business_type || a.query || 'places', where = near ? ' around you' : data.business_type && data.area && data.city ? ` in ${data.area}, ${data.city}` : '';  // a bare query already names the place
   return ['bot', `Agents brought back ${n ? (n === 1 ? '1 place' : n + ' places') : 'places'} for “${kind}”${where}`];
 }
 
 function addBot(text, kind) {
+  text = String(text).replace(/[\u00a0\u202f]/g, ' ').replace(/\u2011/g, '-');  // the model's unbreakable spaces and hyphens glue a list into one long "word" that is then cut anywhere
   started(); const m = el('div', undefined, 'msg bot' + (kind ? ' ' + kind : ''));
   const b = el('div', undefined, 'bubble'), body = kind === 'ask' ? el('div') : b;
   if (kind === 'ask') b.append(el('div', 'needs your input', 'tag'), body);
-  m.append(head(kind === 'ask' ? askHead() : replyHead()), b); $('#thread').append(m); scrollDown();
+  m.append(head(kind === 'ask' ? askHead() : replyHead()), b); $('#thread').append(m);
+  if (kind !== 'ask') lastReply = m;
+  if (typeof Panel !== 'undefined') Panel.reply(m);  // the thinking line goes directly above the reply
+  scrollDown();
   if (!live || REDUCED) { body.textContent = text; return Promise.resolve(); }
   return new Promise(done => { // type the reply out, like someone writing it
     let i = 0; const step = Math.max(1, Math.ceil(text.length / 90));
     const timer = setInterval(() => { i = Math.min(text.length, i + step); body.textContent = text.slice(0, i); scrollDown(); if (i >= text.length) { clearInterval(timer); done(); } }, 22);
   });
 }
-function showTyping() { hideTyping(); typingEl = el('div', undefined, 'msg bot'); const t = el('div', undefined, 'bubble'); const dots = el('span', undefined, 'typing'); dots.append(el('i'), el('i'), el('i')); t.append(dots); typingEl.append(head(HEAD.working), t); $('#thread').append(typingEl); scrollDown(); }
+function showTyping() { hideTyping(); typingEl = el('div', undefined, 'msg bot pending'); const t = el('div', undefined, 'bubble'); const dots = el('span', undefined, 'typing'); dots.append(el('i'), el('i'), el('i')); t.append(dots); typingEl.append(head(HEAD.working), t); $('#thread').append(typingEl); scrollDown(); }
 function hideTyping() { if (typingEl) { typingEl.remove(); typingEl = null; } }
 
 function kvRow(label, value) { const r = el('div', undefined, 'kv'); r.append(el('span', label), el('b', value)); return r; }
@@ -181,13 +186,26 @@ function addResult(data) {
   }
   if (!found) { top.append(card); $('#thread').append(top); scrollDown(); return Promise.resolve(); }
   const host = el('div', undefined, 'places-host'); top.append(host); $('#thread').append(top, card);
-  return window.Places.render(host, data.search.id).then(scrollDown);
+  if (typeof Panel !== 'undefined') Panel.add(host, { id: data.search.id, query: a.query, count: data.search.count });
+  return window.Places.render(host, data.search.id).then(loaded => { if (!loaded && typeof Panel !== 'undefined') Panel.drop(host); scrollDown(); });
+}
+
+// The box under an answer (a `view` event): at most one, drawn from the stored search. Nothing is drawn when anything is missing.
+function showInList(doc, placeId, from) {
+  if (typeof Panel !== 'undefined') return Panel.reveal(doc, placeId, from);
+  const host = [...document.querySelectorAll('.places-host[data-search]')].filter(h => h.dataset.search === doc.id).pop();  // without panel.js the list is still in the chat
+  if (host && host.showPlace) host.showPlace(placeId);
+}
+function showBox(view) {
+  if (typeof Boxes === 'undefined' || !lastReply) return;
+  const under = lastReply; lastReply = null;
+  return Boxes.show(view, under, { load: api, show: showInList }).then(drawn => { if (drawn) scrollDown(); });  // like a list: a replayed chat ends at its end
 }
 
 function short(value, n = 150) { const s = typeof value === 'string' ? value : JSON.stringify(value); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 // "Coordinator is thinking": a running timeline of decisions in plain words. The newest item pulses until the next one arrives.
 const FIELD_NAMES = { business_type: 'the type of place', area: 'the area', city: 'the city', location: 'where you are' };
-const THINK_IDLE = 'Send a message and the coordinator\'s decisions show up here, step by step.';
+const THINK_IDLE = 'Send a message and Coordinator\'s decisions show up here, step by step.';
 let askingStep = null;  // the timeline line for "asking your device": it changes when the device answers
 let waitingStep = null;  // the timeline line for a question to the person: it changes when they answer
 function think(title, detail, cls) {
@@ -195,6 +213,7 @@ function think(title, detail, cls) {
   list.querySelectorAll('li.active').forEach(li => li.classList.remove('active'));
   const li = el('li', undefined, 'active ' + (cls || '')); li.append(el('i'));
   const d = el('div'); d.append(el('b', title)); if (detail) d.append(el('span', detail)); li.append(d); list.append(li); list.scrollTop = list.scrollHeight;
+  if (typeof Panel !== 'undefined') Panel.step(li);  // the same step shows in the thinking line of the split view
   return li;
 }
 // Change a line that is already in the timeline (title, detail, and whether it still looks like a question to the person).
@@ -203,6 +222,7 @@ function stepText(li, title, detail, cls) {
   if (title !== undefined) d.querySelector('b').textContent = title;
   if (detail !== undefined) { let s = d.querySelector('span'); if (!s) { s = el('span'); d.append(s); } s.textContent = detail; }
   if (cls !== undefined) li.classList.toggle('ask', cls === 'ask');
+  if (typeof Panel !== 'undefined') Panel.step(li);
 }
 // What the person did, in words, from the one sentence the coordinator got back (never the position itself).
 function deviceOutcome(sentence) {
@@ -218,21 +238,36 @@ function answeredDevice(sentence) {
 }
 function thinkDone() { $('#think').querySelectorAll('li.active').forEach(li => li.classList.remove('active')); }
 function thinkReset() { const li = el('li', undefined, 'idle'); li.append(el('i')); const d = el('div'); d.append(el('span', THINK_IDLE)); li.append(d); $('#think').replaceChildren(li); }
+// The step for what the person typed. An answer to a pending question belongs to the same query; a new query starts the timeline afresh.
+function typedStep(text) {
+  if (typeof Panel !== 'undefined') Panel.turnStart();
+  if (waiting && waitingStep) { stepText(waitingStep, 'You answered, so I\'m handing it back to scout_agent', short(text, 100), ''); waitingStep.classList.remove('active'); waitingStep = null; }
+  else if (waiting) think('You answered, so I\'m handing it back to scout_agent', short(text, 100));
+  else { $('#think').replaceChildren(); askingStep = waitingStep = null; think('You asked', short(text, 120), 'turn'); }
+  turnWork = '';
+}
 
 function explainCall(ev) {
-  if (ev.name === 'scout_agent') return ['I\'ll ask the scout agent what the search tool needs', short(ev.args.request, 140)];
-  if (ev.name === 'ask_user') return ['The scout agent needs more from you, so I\'m asking you', short(ev.args.question, 140)];
+  if (ev.name === 'scout_agent') return ['I\'ll ask scout_agent what the search tool needs', short(ev.args.request, 140)];
+  if (ev.name === 'ask_user') return ['scout_agent needs more from you, so I\'m asking you', short(ev.args.question, 140)];
   if (ev.name === 'ask_browser') return ['Asking your device where you are', 'you decide: Allow or Block'];
+  if (ev.name === 'answer_agent') return ['I’ll ask answer_agent to check what was found', short(ev.args.question, 140)];
   return [`Calling ${ev.name}`, short(ev.args, 120)];
 }
 function explainScout(data) {
   if (data.status === 'ready') {
     const n = data.search && data.search.count, best = data.search && data.search.highlights && data.search.highlights.best;
-    return n ? [`Scout agent searched and found ${n} places`, best ? `best overall: ${best.name} (${best.rating} ★, ${best.reviews} reviews)` : data.args && data.args.query]
-             : ['Scout agent says it is ready and built the search arguments', data.args && data.args.query];
+    return n ? [`scout_agent searched and found ${n} places`, best ? `best overall: ${best.name} (${best.rating} ★, ${best.reviews} reviews)` : data.args && data.args.query]
+             : ['scout_agent says it is ready and built the search arguments', data.args && data.args.query];
   }
-  if (data.status === 'needs_input') return ['Scout agent says it is missing ' + ((data.missing || []).map(m => FIELD_NAMES[m] || m).join(' and ') || 'a detail'), (data.missing || []).join() === 'location' ? 'I\'ll ask your device' : 'I\'ll relay its question to you'];
-  return ['Scout agent could not finish', data.problem];
+  if (data.status === 'needs_input') return ['scout_agent says it is missing ' + ((data.missing || []).map(m => FIELD_NAMES[m] || m).join(' and ') || 'a detail'), (data.missing || []).join() === 'location' ? 'I\'ll ask your device' : 'I\'ll relay its question to you'];
+  return ['scout_agent could not finish', data.problem];
+}
+function explainAnswer(data) {
+  if (data.status === 'gone') return ['The saved results are no longer there', undefined, 'bad'];
+  if (data.status !== 'answered') return ['answer_agent could not answer', undefined, 'bad'];
+  const read = (data.searches || []).map(s => `${s.query} (${s.count} place${s.count === 1 ? '' : 's'})`).join('; ');
+  return read ? ['answer_agent read the saved results', read] : ['answer_agent answered from this chat'];
 }
 
 function handle(ev) {
@@ -240,6 +275,7 @@ function handle(ev) {
     case 'thought':
       think(ev.text, undefined, 'note'); break;
     case 'tool_call': {
+      if (ev.name === 'scout_agent' && typeof Panel !== 'undefined') Panel.newSearch();  // a new search shows in one column
       const [title, detail] = explainCall(ev); const line = think(title, detail, ev.name === 'ask_user' || ev.name === 'ask_browser' ? 'ask' : '');
       if (ev.name === 'ask_browser') askingStep = line;
       break;
@@ -248,14 +284,18 @@ function handle(ev) {
       if (ev.name === 'scout_agent' && ev.data && typeof ev.data === 'object') {
         const [title, detail] = explainScout(ev.data); think(title, detail, ev.data.status === 'failed' ? 'bad' : '');
         askMissing = ev.data.status === 'needs_input' ? ev.data.missing || [] : [];
-        if (ev.data.status === 'ready') { turnWork = 'found'; lastType = ev.data.business_type || lastType; } else if (ev.data.status === 'failed') turnWork = 'failed';
+        if (ev.data.status === 'ready') { turnWork = 'found'; lastType = ev.data.business_type || (ev.data.args && ev.data.args.query) || lastType; } else if (ev.data.status === 'failed') turnWork = 'failed';
         if (ev.data.status !== 'needs_input') return addResult(ev.data);
       } else if (ev.name === 'ask_user') think('Got your answer', short(ev.data, 100));
       else if (ev.name === 'ask_browser') answeredDevice(ev.data);
+      else if (ev.name === 'answer_agent' && ev.data && typeof ev.data === 'object') {
+        think(...explainAnswer(ev.data));
+        if (typeof Panel !== 'undefined') Panel.answered(ev.data);  // the searches it read move to the right
+      }
       break;
     case 'sub':
-      if (ev.kind === 'tool_call' && ev.name === 'search_places') think('Scout agent is searching for places', ev.args.query + (ev.args.pin === 'device' ? ' around you' : '') + (ev.args.radius_m ? ` within ${ev.args.radius_m / 1000} km` : ''));
-      else if (ev.kind === 'tool_call') think('Scout agent is looking up the map pin', (ev.args.area ? `${ev.args.area}, ${ev.args.city}` : short(ev.args, 100)));
+      if (ev.kind === 'tool_call' && ev.name === 'search_places') think('scout_agent is searching for places', ev.args.query + (ev.args.pin === 'device' ? ' around you' : '') + (ev.args.radius_m ? ` within ${ev.args.radius_m / 1000} km` : ''));
+      else if (ev.kind === 'tool_call') think('scout_agent is looking up the map pin', (ev.args.area ? `${ev.args.area}, ${ev.args.city}` : short(ev.args, 100)));
       else if (ev.kind === 'tool_result' && ev.name === 'search_places') {
         const n = /"count":\s*(\d+)/.exec(ev.content || '');
         if (n) think(`The search returned ${n[1]} places`); else think('The place search failed', undefined, 'bad');
@@ -269,16 +309,22 @@ function handle(ev) {
       return askBrowser();
     case 'message':
       hideTyping(); think('Done. Replying to you'); thinkDone(); return addBot(ev.text);
-    case 'error':
-      hideTyping(); started(); { const m = el('div', undefined, 'msg err'); m.append(el('div', ev.message, 'bubble')); $('#thread').append(m); } think('Something went wrong', ev.message, 'bad'); thinkDone(); break;
+    case 'view':
+      hideTyping(); return showBox(ev.view);
+    case 'error': {
+      hideTyping(); started(); const m = el('div', undefined, 'msg err'); m.append(el('div', ev.message, 'bubble')); $('#thread').append(m); think('Something went wrong', ev.message, 'bad'); thinkDone();
+      if (typeof Panel !== 'undefined') Panel.reply(m, true);
+      break;
+    }
     case 'done':
-      hideTyping(); waiting = !!ev.waiting; thinkDone(); break;
+      hideTyping(); waiting = !!ev.waiting; thinkDone(); if (typeof Panel !== 'undefined') Panel.finish(); break;
   }
 }
 
 function setBusy(on) {
-  busy = on; $('#send').disabled = on || locked; $('#input').disabled = on || locked;
+  busy = on; $('#send').disabled = on || locked; $('#input').disabled = locked;  // while the agents work the next message can be typed; send() refuses it until they finish
   $('#think-title').textContent = on ? 'AGENTS ARE WORKING' : 'WHAT THE AGENTS DID';
+  $('#think').classList.toggle('brief', !on && (locked || !waiting));  // finished and nothing pending: the steps show their titles only
   const hint = $('#composer-hint'); hint.hidden = !((waiting || locked) && !on);
   hint.textContent = locked ? 'This chat has ended. Start a new chat to continue' : locating ? 'Waiting for your device. You can also type the area and city' : 'The coordinator is waiting for your answer';
   $('#input').placeholder = locked ? 'Start a new chat to ask again…' : locating ? 'Or type the area and city…' : waiting ? 'Type your answer…' : matchMedia('(max-width:640px)').matches ? 'Find a place…' : 'Ask the coordinator to find a place…';
@@ -291,7 +337,7 @@ async function drain() {
   live = true;
   while (queue.length) {
     const ev = queue.shift();
-    if (ev.type !== 'done' && ev.type !== 'error' && ev.type !== 'interrupt' && ev.type !== 'message') showTyping();
+    if (!['done', 'error', 'interrupt', 'message', 'view'].includes(ev.type)) showTyping();  // a box simply appears under its answer
     await sleep(REDUCED ? 0 : (ev.type === 'interrupt' || ev.type === 'message') ? 700 : 350);  // a beat of "thinking" before each step
     hideTyping(); await handle(ev);
     await sleep(REDUCED ? 0 : PAUSE[ev.type] || 0);
@@ -301,13 +347,11 @@ async function drain() {
 
 async function send(text) {
   if (busy || locked || !text.trim()) return;
+  document.dispatchEvent(new CustomEvent('scout:sent'));  // accepted: the typing car (car.js) drives to the Send button
   cancelLocating('You typed an answer instead.');
   record({ u: text }, text); renderHistory();
   addUser(text); $('#input').value = ''; autosize(); setBusy(true); showTyping();
-  if (waiting && waitingStep) { stepText(waitingStep, 'You answered, so I\'m handing it back to the scout agent', short(text, 100), ''); waitingStep.classList.remove('active'); waitingStep = null; }
-  else if (waiting) think('You answered, so I\'m handing it back to the scout agent', short(text, 100));
-  else think('You asked', short(text, 120), 'turn');  // the timeline keeps the steps of earlier messages above this one
-  turnWork = '';
+  typedStep(text);
   await stream({ thread_id: threadId, message: text });
 }
 
@@ -316,13 +360,14 @@ async function send(text) {
 async function answerBrowser(fields) {
   while (busy) await sleep(60);  // the stream that asked is still finishing
   if (locked) return;
-  setBusy(true); showTyping();
+  setBusy(true); showTyping(); if (typeof Panel !== 'undefined') Panel.resume();
   await stream({ thread_id: threadId, ...fields });
 }
 
 async function stream(body) {
   try {
-    const resp = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const screen = typeof Places !== 'undefined' ? Places.screen() : undefined;  // the places as numbered on this page, for the answer agent
+    const resp = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(screen ? { ...body, screen } : body) });
     if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw Error(e.error || 'The server rejected the message.'); }
     const reader = resp.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
@@ -332,6 +377,7 @@ async function stream(body) {
     }
   } catch (e) { onEvent({ type: 'error', message: e.message || 'Could not reach the server.' }); onEvent({ type: 'done', waiting: false }); }
   while (draining) await draining;  // let the last steps finish appearing before the box unlocks
+  if (typeof Panel !== 'undefined') Panel.finish();  // also when the stream broke off before its last event
   save(); renderHistory(); setBusy(false);
 }
 
@@ -384,6 +430,7 @@ function autosize() { const t = $('#input'); t.style.height = 'auto'; t.style.he
 function clearScreen() {
   cancelLocating(); askingStep = null; waitingStep = null; turnWork = ''; askMissing = []; lastType = '';
   waiting = false; busy = false; locked = false; queue.length = 0; hideTyping();
+  lastReply = null; if (typeof Panel !== 'undefined') Panel.reset();
   $('#thread').replaceChildren();
   $('.chatcol').classList.remove('started'); $('.tracecol').classList.remove('thinking'); thinkReset();
 }

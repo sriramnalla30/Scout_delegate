@@ -18,6 +18,7 @@ def _get(name, default=''):
 DATA_DIR = Path(_get('SCOUT_DATA_DIR') or ROOT / 'data')
 
 GROQ_API_KEY = _get('GROQ_API_KEY')
+GROQ_API_KEY_BACKUP = _get('GROQ_API_KEY_BACKUP')  # optional: takes over while the first key's limit is used up
 LANGFUSE_PUBLIC_KEY = _get('LANGFUSE_PUBLIC_KEY')
 LANGFUSE_SECRET_KEY = _get('LANGFUSE_SECRET_KEY')
 LANGFUSE_BASE_URL = _get('LANGFUSE_BASE_URL') or _get('LANGFUSE_HOST') or 'https://cloud.langfuse.com'
@@ -30,6 +31,9 @@ if not re.fullmatch(r'(?!langfuse)[a-z0-9_-]{1,40}', LANGFUSE_ENVIRONMENT):
     LANGFUSE_ENVIRONMENT = 'development'
 LLM_MODEL = _get('LLM_MODEL', 'openai/gpt-oss-120b')
 LLM_REASONING_EFFORT = _get('LLM_REASONING_EFFORT', 'low')
+# The model of the visualization agent (app/visual_agent.py), which only picks the box under an answer. Empty means LLM_MODEL:
+# in live trials the smaller openai/gpt-oss-20b showed a box where none belongs (an asked-for place that is not in the results).
+VISUAL_MODEL = _get('VISUAL_MODEL') or LLM_MODEL
 
 # The Google Maps search tool: the gosom google-maps-scraper binary ("gmaps"), run in fast mode.
 GMAPS_BIN = Path(_get('GMAPS_BIN') or ROOT / 'bin' / ('gmaps.exe' if os.name == 'nt' else 'gmaps'))

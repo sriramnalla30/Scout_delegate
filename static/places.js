@@ -1,6 +1,7 @@
 // The results of one search: a summary, sort and filter controls, and one card per place with what the search returned.
 // It reads one stored search by id (GET /api/searches/<id>), so a saved chat shows the same results again, and any other
-// view (a map, charts) can read the same document. Nothing here talks to a model.
+// view (a map, charts) can read the same document. Nothing here talks to a model. It also says what is on screen (the visible
+// places of every list, in numbered order), which goes to the server with each message.
 (() => {
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const add = (parent, ...kids) => { kids.forEach(k => k && parent.append(k)); return parent; };
@@ -28,8 +29,12 @@ function stars(rating) {
   const s = el('span', '★★★★★', 'pl-stars'); s.style.setProperty('--fill', (rating / 5 * 100).toFixed(0) + '%');
   s.setAttribute('role', 'img'); s.setAttribute('aria-label', rating + ' out of 5'); return s;
 }
+// Only web and phone links get an address: text from search results must never become anything else.
 function link(href, text, cls) {
-  const a = el('a', text, cls); if (/^https?:\/\//i.test(href)) { a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; } return a;
+  const a = el('a', text, cls);
+  if (/^https?:\/\//i.test(href)) { a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+  else if (/^tel:\+?\d+$/.test(href)) a.href = href;
+  return a;
 }
 function today(tz) { try { return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: tz || 'Asia/Kolkata' }).format(new Date()); } catch (e) { return ''; } }
 
@@ -116,6 +121,39 @@ function coverage(doc) {
   return box;
 }
 
+// What is on screen, for the answer agent: each search's visible places in the order the page numbers them.
+// `lists` is [{ search, seq, panel, ids }]. A search listed twice counts once: the list in the panel, else the newest one.
+// A list showing nothing is left out, and nothing listed gives no value at all. The server takes 10 searches of 200 ids.
+function screenOf(lists) {
+  const seen = new Set(), out = {};
+  [...lists].sort((a, b) => (b.panel === true) - (a.panel === true) || b.seq - a.seq).forEach(l => {
+    if (seen.has(l.search) || Object.keys(out).length >= 10) return;
+    seen.add(l.search);
+    if (l.ids.length) out[l.search] = l.ids.slice(0, 200);
+  });
+  return Object.keys(out).length ? out : undefined;
+}
+function screen() {
+  return screenOf([...document.querySelectorAll('.places-host[data-search]')].map(host => ({
+    search: host.dataset.search, seq: Number(host.dataset.seq), panel: !!host.closest('#panel'),
+    ids: [...host.querySelectorAll('.pl-list > .pl-card')].map(card => card.dataset.id),
+  })));
+}
+
+// The filters that can stay when one place has to be shown: only those that hide it are dropped.
+function unhide(p, filters, category) {
+  return { filters: filters.filter(k => FILTERS[k][1](p)), category: category && p.categories.includes(category) ? category : null };
+}
+// Scroll to one card and flash it. In the panel only the panel scrolls; in the chat the page does.
+function bring(card) {
+  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', pane = card.closest('.panel-pane');
+  if (pane) {
+    const from = card.getBoundingClientRect().top - pane.getBoundingClientRect().top, space = Math.max(12, (pane.clientHeight - card.offsetHeight) / 2);
+    pane.scrollTo({ top: pane.scrollTop + from - space, behavior });
+  } else card.scrollIntoView({ behavior, block: 'center' });
+  card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1600);
+}
+
 function build(host, doc) {
   const places = doc.places, s = doc.summary, a = doc.args, byId = Object.fromEntries(places.map(p => [p.id, p]));
   const state = { sort: 'best', filters: new Set(), category: null };
@@ -141,7 +179,7 @@ function build(host, doc) {
     const p = byId[s.picks[key]]; if (!p) return;
     const b = el('button', undefined, 'pl-pick'); b.type = 'button';
     add(b, el('small', label), el('b', p.name), el('span', key === 'closest' ? dist(p.distance_m) : p.rating ? `${p.rating.toFixed(1)} ★ · ${num(p.reviews)} reviews` : 'no rating'));
-    b.addEventListener('click', () => { state.filters.clear(); state.category = null; paint(); const card = list.querySelector(`[data-id="${CSS.escape(p.id)}"]`); if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1600); } });
+    b.addEventListener('click', () => { state.filters.clear(); state.category = null; paint(); const card = cardOf(p.id); if (card) bring(card); });
     picks.append(b);
   });
   if (picks.children.length) root.append(picks);
@@ -185,18 +223,34 @@ function build(host, doc) {
       reset.addEventListener('click', () => { state.filters.clear(); state.category = null; paint(); }); list.append(add(none, reset));
     }
   }
+  function cardOf(id) { return list.querySelector(`.pl-card[data-id="${CSS.escape(id)}"]`); }
+  // "Show in the list": the person's sort stays, and only the filters that hide this place are cleared.
+  host.showPlace = id => {
+    const p = byId[id]; if (!p) return false;
+    const kept = unhide(p, [...state.filters], state.category);
+    if (kept.filters.length !== state.filters.size || kept.category !== state.category) { state.filters = new Set(kept.filters); state.category = kept.category; paint(); }
+    const card = cardOf(id); if (!card) return false;
+    card.tabIndex = -1; card.focus({ preventScroll: true }); bring(card); return true;
+  };
   paint();
   host.replaceChildren(root);
 }
 
-// Loads one stored search into `host`. Resolves when it is on screen.
-async function render(host, searchId) {
-  host.replaceChildren(el('div', 'Loading the results…', 'pl-loading'));
+let listed = 0;  // the order lists were put on the page: the newest copy of a search wins
+async function load(host, searchId) {
   try {
     const r = await Auth.fetch('/api/searches/' + encodeURIComponent(searchId));  // signed in: auth.js adds the token and the API address
     if (!r.ok) throw Error(r.status === 404 ? 'These results are no longer stored on this machine.' : 'The results could not be loaded.');
     build(host, await r.json());
-  } catch (e) { host.replaceChildren(el('div', e.message || 'The results could not be loaded.', 'pl-loading warn')); }
+    return true;
+  } catch (e) { host.replaceChildren(el('div', e.message || 'The results could not be loaded.', 'pl-loading warn')); return false; }
 }
-window.Places = { render };
+// Loads one stored search into `host`. Resolves when it is on screen: true with the list, false with the reason it has none.
+function render(host, searchId) {
+  host.dataset.search = searchId; host.dataset.seq = String(++listed);
+  host.replaceChildren(el('div', 'Loading the results…', 'pl-loading'));
+  host.ready = load(host, searchId);
+  return host.ready;
+}
+window.Places = { render, screen, link, dist, num };
 })();

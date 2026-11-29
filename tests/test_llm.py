@@ -12,13 +12,13 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
-from groq import BadRequestError  # noqa: E402
+from groq import APIConnectionError, BadRequestError, InternalServerError, RateLimitError  # noqa: E402
 from langchain.agents import create_agent  # noqa: E402
 from langchain.agents.middleware import ModelResponse  # noqa: E402
 from langchain.agents.structured_output import ToolStrategy  # noqa: E402
 from langchain_core.language_models.chat_models import BaseChatModel  # noqa: E402
 
-from app import llm  # noqa: E402
+from app import answer_agent, coordinator, llm, scout_agent  # noqa: E402
 from app.scout_agent import Report  # noqa: E402
 
 REPORT = {'status': 'ready', 'business_type': 'gyms', 'area': 'Koramangala', 'city': 'Bangalore',
@@ -101,6 +101,106 @@ class InsideTheAgent(unittest.TestCase):
         with mock.patch('time.sleep'), self.assertRaises(BadRequestError):
             agent.invoke({'messages': [{'role': 'user', 'content': 'gyms in Koramangala Bangalore'}]})
         self.assertEqual(model.calls, 4)  # the first try and three retries, all refused
+
+
+def answered(kind, status, headers=None):
+    response = httpx.Response(status, headers=headers or {}, request=httpx.Request('POST', 'https://api.groq.com/openai/v1/chat/completions'))
+    return kind(f'Error code: {status}', response=response, body=None)
+
+
+def limited(wait='120'):
+    return answered(RateLimitError, 429, {'retry-after': wait})
+
+
+class FakeRequest:
+    def __init__(self, model):
+        self.model = model
+
+    def override(self, model):
+        return FakeRequest(model)
+
+
+class BackupKey(unittest.TestCase):
+    """When the first key's free limit is used up, the same call is made with the backup key. Fake keys: nothing is sent."""
+
+    def setUp(self):
+        self.now = 1000.0
+        for patch in (mock.patch.multiple(llm.config, GROQ_API_KEY='first-key', GROQ_API_KEY_BACKUP='backup-key'),
+                      mock.patch.object(llm, '_first_key_rests_until', 0.0), mock.patch.object(llm.time, 'monotonic', lambda: self.now)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.used, self.models = [], []
+
+    def call(self, failing=None, model=None):
+        def handler(request):
+            key = request.model.groq_api_key.get_secret_value()
+            self.used.append(key)
+            self.models.append(request.model)
+            if key in (failing or {}):
+                raise failing[key]
+            return key
+        return llm.backup_key().wrap_model_call(FakeRequest(model or llm.get_llm('Scout agent: model call')), handler)
+
+    def test_the_first_key_is_used_while_it_works(self):
+        self.assertEqual((self.call(), self.used), ('first-key', ['first-key']))
+
+    def test_a_used_up_limit_moves_the_same_call_to_the_backup_key(self):
+        harder = llm.get_llm('Scout agent: model call').model_copy(update={'reasoning_effort': 'medium'})
+        self.assertEqual(self.call({'first-key': limited()}, harder), 'backup-key')
+        self.assertEqual(self.used, ['first-key', 'backup-key'])
+        self.assertEqual((self.models[-1].reasoning_effort, self.models[-1].name, self.models[-1].model_name),
+                         ('medium', 'Scout agent: model call', harder.model_name))
+
+    def test_the_first_key_rests_as_long_as_groq_says_then_is_used_again(self):
+        self.call({'first-key': limited('120')})
+        self.used.clear()
+        self.now += 119
+        self.call()
+        self.now += 2
+        self.call()
+        self.assertEqual(self.used, ['backup-key', 'first-key'])
+
+    def test_while_resting_the_first_key_is_still_tried_if_the_backup_is_used_up(self):
+        self.call({'first-key': limited()})
+        self.used.clear()
+        self.assertEqual(self.call({'backup-key': limited()}), 'first-key')
+        self.assertEqual(self.used, ['backup-key', 'first-key'])
+
+    def test_both_used_up_is_still_an_error(self):
+        with self.assertRaises(RateLimitError):
+            self.call({'first-key': limited(), 'backup-key': limited()})
+
+    def test_a_server_that_cannot_be_reached_uses_the_backup_without_resting_the_first_key(self):
+        for error in (answered(InternalServerError, 503), APIConnectionError(request=httpx.Request('POST', 'https://api.groq.com'))):
+            self.used.clear()
+            self.assertEqual(self.call({'first-key': error}), 'backup-key')
+            self.call()
+            self.assertEqual(self.used, ['first-key', 'backup-key', 'first-key'])
+
+    def test_an_unreadable_reply_is_not_a_reason_to_change_keys(self):
+        with self.assertRaises(BadRequestError):
+            self.call({'first-key': refused('x')})
+        self.assertEqual(self.used, ['first-key'])
+
+    def test_without_a_backup_nothing_changes(self):
+        with mock.patch.object(llm.config, 'GROQ_API_KEY_BACKUP', ''):
+            self.assertEqual(llm.get_llm().max_retries, 2)
+            with self.assertRaises(RateLimitError):
+                self.call({'first-key': limited()})
+        self.assertEqual(self.used, ['first-key'])
+        self.assertEqual(llm.get_llm().max_retries, 0)  # with a backup there is no waiting on the first key: the backup answers
+
+    def test_a_model_that_is_not_groq_is_left_alone(self):
+        stand_in = SimpleNamespace(name='fake')
+        with self.assertRaises(RateLimitError):
+            llm.backup_key().wrap_model_call(FakeRequest(stand_in), mock.Mock(side_effect=limited()))
+
+    def test_every_agent_has_it_closest_to_the_model(self):
+        for module, build in ((coordinator, coordinator.get_coordinator), (scout_agent, scout_agent.get_scout_agent),
+                              (answer_agent, answer_agent.get_answer_agent)):
+            with mock.patch.object(module, 'create_agent') as create:
+                build.__wrapped__()
+            self.assertIsInstance(create.call_args.kwargs['middleware'][-1], llm.BackupKey, module.__name__)
 
 
 if __name__ == '__main__':
