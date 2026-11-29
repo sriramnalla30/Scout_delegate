@@ -172,14 +172,14 @@ class Observability(unittest.TestCase):
         fake = FakeLangfuse()
         with mock.patch.object(observability, 'get_langfuse', lambda: fake):
             first = observability.sync_prompts()
-            self.assertEqual(first, {'coordinator': 1, 'scout': 1})
-            self.assertEqual(sorted(name for name, _ in fake.created), ['coordinator', 'scout-agent'])
+            self.assertEqual(first, {'coordinator': 1, 'scout': 1, 'answer': 1, 'visual': 1})
+            self.assertEqual(sorted(name for name, _ in fake.created), ['answer-agent', 'coordinator', 'scout-agent', 'visual-agent'])
             self.assertTrue(all(labels == ['production'] for _, labels in fake.created))
             self.assertEqual(observability.sync_prompts(), first)  # same text: no new version
-            self.assertEqual(len(fake.created), 2)
+            self.assertEqual(len(fake.created), 4)
             fake.stored['scout-agent'].prompt = 'an older text'  # Langfuse holds a different text than the file
             self.assertEqual(observability.sync_prompts()['scout'], 2)
-            self.assertEqual(len(fake.created), 3)
+            self.assertEqual(len(fake.created), 5)
 
     def test_the_saved_text_is_exactly_the_prompt_file(self):
         fake = FakeLangfuse()
@@ -187,6 +187,8 @@ class Observability(unittest.TestCase):
             observability.sync_prompts()
         self.assertEqual(fake.stored['coordinator'].prompt, load_prompt('coordinator'))
         self.assertEqual(fake.stored['scout-agent'].prompt, load_prompt('scout'))
+        self.assertEqual(fake.stored['answer-agent'].prompt, load_prompt('answer'))
+        self.assertEqual(fake.stored['visual-agent'].prompt, load_prompt('visual'))
 
     def test_traces_are_filed_under_the_configured_environment(self):
         captured = {}
