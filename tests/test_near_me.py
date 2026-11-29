@@ -149,7 +149,7 @@ class FinalizeNamedPlaces(unittest.TestCase):
 
     def test_the_report_format_allows_location_and_describes_the_new_field(self):
         schema = Report.model_json_schema()
-        self.assertIn('location', schema['properties']['missing']['items']['enum'])
+        self.assertIn('location', schema['properties']['missing']['anyOf'][0]['items']['enum'])  # [0] is the list, [1] is null
         self.assertIn('DEVICE LOCATION', schema['properties']['use_device_location']['description'])
 
 
