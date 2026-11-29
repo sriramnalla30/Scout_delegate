@@ -4,10 +4,10 @@ from typing import Literal
 
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app import gmaps, searches
-from app.llm import get_llm, recover_structured_reply, retry_middleware
+from app.llm import backup_key, get_llm, recover_structured_reply, retry_middleware
 from app.location import HELD, NOT_ASKED, UNAVAILABLE
 from app.prompts import load_prompt
 from app.tools import geocode, search_places
@@ -21,7 +21,14 @@ class GmapsArgs(BaseModel):
     lat: float | None = Field(default=None, description='Latitude returned by geocode, or null. Always null for a near-me request: the app adds the position.')
     lng: float | None = Field(default=None, description='Longitude returned by geocode, or null. Always null for a near-me request: the app adds the position.')
     radius_m: int | None = Field(default=None, description='Search radius in metres, only if the user gave a distance.')
-    lang: str = Field(default='en', description='Two-letter language code.')
+    lang: str | None = Field(default='en', description='Two-letter language code.')
+
+    # The model writes null where it means "the default". Groq checks tool arguments against this schema and refuses the whole
+    # report (400) when null is not allowed, so it is allowed here and turned into the default.
+    @field_validator('lang', mode='before')
+    @classmethod
+    def _default_lang(cls, value):
+        return 'en' if value is None else value
 
 
 class Report(BaseModel):
@@ -30,13 +37,23 @@ class Report(BaseModel):
     business_type: str | None = Field(default=None, description='Business type found in the text, plural lowercase, or null.')
     area: str | None = Field(default=None, description='Neighbourhood or locality found in the text, or null.')
     city: str | None = Field(default=None, description='City found in the text, or null.')
-    missing: list[Literal['business_type', 'area', 'city', 'location']] = Field(
+    missing: list[Literal['business_type', 'area', 'city', 'location']] | None = Field(
         default_factory=list,
         description='Details still needed from the person. "location" means a near-me request whose device position has not been asked for yet (no DEVICE LOCATION line in the input).')
     question: str | None = Field(default=None, description='One short question for the person when status is needs_input. Null when missing is only ["location"].')
     args: GmapsArgs | None = Field(default=None, description='Search tool arguments, only when status is ready.')
     problem: str | None = Field(default=None, description='What went wrong when status is failed.')
-    use_device_location: bool = Field(default=False, description='True only for a near-me request when the input ends with the line DEVICE LOCATION: available. Then status is ready and the app searches around the position. False otherwise.')
+    use_device_location: bool | None = Field(default=False, description='True only for a near-me request when the input ends with the line DEVICE LOCATION: available. Then status is ready and the app searches around the position. False otherwise.')
+
+    @field_validator('missing', mode='before')
+    @classmethod
+    def _nothing_missing(cls, value):
+        return [] if value is None else value
+
+    @field_validator('use_device_location', mode='before')
+    @classmethod
+    def _no_device_location(cls, value):
+        return False if value is None else value
 
 
 # What the app knows about the device position while the scout runs (the scout is told one line, never the numbers).
@@ -121,14 +138,57 @@ def _results(messages, name: str) -> list[tuple]:
     return out
 
 
+def _same_pin(a: dict, b: dict) -> bool:
+    return abs(a['lat'] - b['lat']) < 1e-4 and abs(a['lng'] - b['lng']) < 1e-4
+
+
 def _same_search(a: dict, b: dict) -> bool:
-    return (a['query'].lower() == b['query'].lower() and abs(a['lat'] - b['lat']) < 1e-4 and abs(a['lng'] - b['lng']) < 1e-4
+    return (a['query'].lower() == b['query'].lower() and _same_pin(a, b)
             and a.get('radius_m') == b.get('radius_m') and a.get('lang', 'en') == b.get('lang', 'en'))
 
 
 def _hidden(args: dict) -> dict:
     """The arguments as the coordinator and the page get them: for a search around the person's own position, no coordinates."""
     return {**args, 'lat': None, 'lng': None} if args.get('pin') == 'device' else args
+
+
+def _found(ran: dict) -> dict:
+    """The `search` part of a report: what a search that ran found."""
+    return {'id': ran['search_id'], 'count': ran['count'], 'cached': ran['cached'], 'elapsed_ms': ran['elapsed_ms'],
+            'highlights': ran['highlights'], 'top': ran['top']}
+
+
+def _stored(messages) -> list[dict]:
+    """The artifact of every search_places run that stored places, oldest first."""
+    return [a for _, a in _results(messages, 'search_places') if isinstance(a, dict) and a.get('ok') and a.get('search_id') and a.get('count', 0) > 0]
+
+
+def saved_searches(messages) -> list[dict]:
+    """Every successful search in these scout messages as {"id", "query", "count"}, oldest first."""
+    return [{'id': a['search_id'], 'query': a['args']['query'], 'count': a['count']} for a in _stored(messages)]
+
+
+def _place_of(messages, args: dict) -> dict:
+    """The arguments (area, city) of the newest geocode call that returned this search's pin, or {} when none did.
+    A place looked up for something else, or one the map could not find, must not name this search."""
+    calls = {call['id']: call['args'] for m in messages if getattr(m, 'type', None) == 'ai' for call in m.tool_calls}
+    for message in reversed(messages):
+        for pin, _ in _results([message], 'geocode'):
+            if isinstance(pin, dict) and 'lat' in pin and _same_pin(pin, args):
+                return calls.get(message.tool_call_id, {})
+    return {}
+
+
+def rescue(messages) -> dict | None:
+    """A finished report built from the newest successful search, for when the scout model cannot write its own: the places
+    are already found and saved, so they still reach the person. None when no search stored anything."""
+    stored = _stored(messages)
+    if not stored:
+        return None
+    ran = stored[-1]
+    place = _place_of(messages, ran['args'])
+    report = Report(status='ready', area=place.get('area'), city=place.get('city')).model_dump()
+    return {**report, 'args': _hidden(ran['args']), 'search': _found(ran)}
 
 
 def complete(report: dict, messages, notify=None, device: dict | None = None) -> dict:
@@ -164,8 +224,7 @@ def complete(report: dict, messages, notify=None, device: dict | None = None) ->
     out['args'] = _hidden(args)
     if not ran['ok']:
         return {**out, 'status': 'failed', 'problem': ran['message'], 'search': {'error': ran['kind']}}
-    out['search'] = {'id': ran['search_id'], 'count': ran['count'], 'cached': ran['cached'], 'elapsed_ms': ran['elapsed_ms'],
-                     'highlights': ran['highlights'], 'top': ran['top']}
+    out['search'] = _found(ran)
     if ran['count'] == 0:  # not a failure: the person can widen the search
         kind = out.get('business_type') or 'places'
         if on_device:  # no area was named, so ask for one, the way the app does without a location
@@ -182,4 +241,4 @@ def get_scout_agent():
     # ToolStrategy returns the structured result as a tool call. Groq rejects its JSON mode
     # (the automatic choice) when it is combined with other tools such as geocode and search_places.
     return create_agent(get_llm('Scout agent: model call'), tools=[geocode, search_places], system_prompt=load_prompt('scout'),
-                        response_format=ToolStrategy(Report), middleware=[retry_middleware(), recover_structured_reply()], name='Scout agent')  # the second sits inside the first
+                        response_format=ToolStrategy(Report), middleware=[retry_middleware(), recover_structured_reply(), backup_key()], name='Scout agent')  # each sits inside the one before

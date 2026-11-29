@@ -83,3 +83,8 @@
 
 @media(max-width:560px){.pl-kpis{grid-template-columns:1fr 1fr}.pl-kpis>:last-child:nth-child(odd){grid-column:1/-1}.pl-btn{padding:9px 15px}.pl-chip{padding:8px 13px}.pl-card{padding:14px}.pl-top{padding:14px}}
 @media(max-width:560px){.pl-two{grid-template-columns:1fr}.pl-head{flex-wrap:wrap}.pl-live{margin-left:40px}.pl-covgrid{grid-template-columns:1fr 1fr 48px}}
+
+/* A card brought into view by "Show in the list" takes the focus. In the split view and the sheet a list can be narrow whatever the screen's width (panel.css). */
+.pl-card:focus{outline:0}
+.pl-card:focus-visible{outline:2px solid var(--brand-deep);outline-offset:2px}
+@container places (max-width:560px){.pl-two{grid-template-columns:1fr}.pl-head{flex-wrap:wrap}.pl-live{margin-left:40px}.pl-covgrid{grid-template-columns:1fr 1fr 48px}}

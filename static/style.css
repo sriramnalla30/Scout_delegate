@@ -147,13 +147,12 @@ textarea::placeholder{color:var(--muted)}
 .think li b{display:block;font:500 12.5px/1.45 var(--sans);color:var(--ink)}
 .think li span{display:block;font-size:12px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 .think li.note b{font-weight:400;font-style:italic;color:var(--text)}
-/* The timeline keeps the steps of every message of the chat. A new message starts a new group under a thin line. */
-.think li.turn{margin-top:12px;padding-top:11px;border-top:1px dashed var(--faint);border-radius:0 0 10px 10px}
-.think li.turn:first-child{margin-top:0;padding-top:6px;border-top:0}
+/* The timeline holds the steps of the current query only. Its first step is what the person asked.
+   Once the query is finished ("brief"), the steps show their titles only. */
 .think li.turn i{background:var(--ink)}
 .think li.turn b{font-weight:600}
 .think li.turn span{font-style:italic}
-.think li:has(+ li.turn)::before{display:none}
+.think.brief li:not(.idle) span{display:none}
 .think li.idle i{background:var(--faint)}
 .think li.ask{background:var(--mint)}.think li.ask i{background:var(--brand-deep)}
 .think li.bad i{background:var(--bad)}.think li.bad b{color:var(--bad)}
@@ -176,7 +175,7 @@ textarea::placeholder{color:var(--muted)}
   .tracecol:not(.thinking){display:none}
   .hero{order:0}.thread{order:1}
   .tracecol.thinking .thinkcard{order:2;margin-bottom:14px;padding:12px 14px}
-  .sessbtn:not([hidden]){order:2;position:static;display:block;align-self:flex-end;margin-bottom:10px}
+  .sessbtn:not([hidden]){order:2;position:static;z-index:auto;display:block;align-self:flex-end;margin-bottom:10px}
   .composer{order:3;bottom:10px}
   .think{max-height:none;overflow:visible}
 }
