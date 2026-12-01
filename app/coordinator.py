@@ -45,8 +45,9 @@ QUESTION_TOOLS = ('ask_user', 'ask_browser')  # both put a question to the perso
 
 
 class AnswerGoesToScout(AgentMiddleware):
-    """Right after the person answers ask_user, only the scout agent may decide what comes next. The prompt says so, but the model
-    kept going straight to ask_browser on "use my location", or asked its own question again, so the scout never saw the answer.
+    """Right after an answer, to ask_user or the sentence ask_browser returns, only the scout agent may decide what comes next. The
+    prompt says so, but the model kept going straight to ask_browser on "use my location", or asked its own question again (also
+    after the location was blocked), so the scout never saw the answer.
     When the model puts a question at that step, the code calls scout_agent with the last request plus the answer instead. A call
     to an agent, or a reply in words (the person dropped the search), stays as it is. Taking the two tools away from the model
     does not work: it calls them anyway and Groq refuses the whole reply. Nothing here reads what the person meant."""
@@ -54,7 +55,7 @@ class AnswerGoesToScout(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         response = handler(request)
         messages = request.messages
-        if not messages or messages[-1].type != 'tool' or messages[-1].name != 'ask_user':
+        if not messages or messages[-1].type != 'tool' or messages[-1].name not in QUESTION_TOOLS:
             return response
         asked = [c['args'].get('request') for m in messages if m.type == 'ai' for c in m.tool_calls if c['name'] == 'scout_agent']
         reply = next((m for m in response.result if m.type == 'ai'), None)
