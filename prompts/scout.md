@@ -27,10 +27,10 @@ When both area and city are null, the person has named no place and has not aske
 7. If geocode returned an error: do not call it again, and do not search. Return status needs_input with missing ["area"] and a question asking for another spelling or a nearby landmark.
 
 Field rules
-- business_type: plural, lowercase ("gyms"). Keep the person's spelling of area and city.
+- business_type: what the person asked to find, in their own words, plural and lowercase. Keep every word that narrows it (a brand or name, "24 hour", "women only", a cuisine) and drop only filler ("find", "some", "good", "only"). For example "decathlon stores", "south indian restaurants", "24 hour clinics". Keep the person's spelling of area and city.
 - args.query: "<business_type> in <Area> <City>", for example "gyms in Koramangala Bangalore". For a near-me request: the business_type alone.
 - args.lat, args.lng: ONLY the values returned by geocode. NEVER write coordinates from memory. Null for a near-me request: the app adds the position.
 - args.radius_m: null unless a distance is stated ("within 2 km" means 2000).
 - args.lang: "en" unless another language is requested; then its two-letter code.
 - Leave args null unless status is ready. Use status failed only for an unexpected problem, and describe it in problem.
-- ask_about: when the person also asks something about the places that the search cannot settle, write it as one full question sentence in the person's language, for example "Which of these dentists are open on Sunday?". Judge by meaning, in any language. Times (open now, before or after a time, earliest, latest) and details (parking, website, phone, delivery) always go here, even when written as a condition such as "pharmacies open after 10 pm". Only "24 hour" and "women only" are part of the kind of place. A distance or "best" is not a question. Otherwise null. Fill it in every report.
+- ask_about: when the person also asks something about the places that the search cannot settle, write it as one full question sentence in the person's language, for example "Which of these dentists are open on Sunday?". Judge by meaning, in any language. Times (open now, before or after a time, earliest, latest) and details (parking, website, phone, delivery) always go here, even when written as a condition such as "pharmacies open after 10 pm". Words that narrow the kind of place belong in business_type, not here. A distance or "best" is not a question. Otherwise null. Fill it in every report.

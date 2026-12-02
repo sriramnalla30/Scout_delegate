@@ -34,7 +34,7 @@ class GmapsArgs(BaseModel):
 class Report(BaseModel):
     """What the scout agent tells the coordinator: ready, or what it still needs from the person."""
     status: Literal['ready', 'needs_input', 'failed']
-    business_type: str | None = Field(default=None, description='Business type found in the text, plural lowercase, or null.')
+    business_type: str | None = Field(default=None, description='What the person asked to find, in their own words, plural lowercase, or null. Keep every word that narrows it (a brand or name, "24 hour", "women only", a cuisine) and drop only filler ("find", "some", "good", "only"). For example "decathlon stores", "south indian restaurants", "24 hour clinics".')
     area: str | None = Field(default=None, description='Neighbourhood or locality found in the text, or null.')
     city: str | None = Field(default=None, description='City found in the text, or null.')
     missing: list[Literal['business_type', 'area', 'city', 'location']] | None = Field(
