@@ -1,0 +1,5 @@
+{
+  "answer_agent": {
+    "description": "Hand the answer agent a question about places already found in this chat, or about this chat. It reads the saved search\nresults itself and its reply goes straight to the person.\nRight after a scout_agent report with status ready, call it when, and only when, something the person said for that search asks or requires more about the places than the search settles. A search settles only the kind of place, where to look, a distance, and which places are good or best.\nquestion: the person's question in one sentence that stands on its own.\nsearch_ids: the search.id of each search it is about; leave it out for the newest one."
+  }
+}
