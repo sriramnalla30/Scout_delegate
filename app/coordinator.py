@@ -4,6 +4,8 @@
                       scout says needs_input(question)            -> ask_user(question) -> scout_agent(request + answer)
                       scout says needs_input, missing "location"  -> ask_browser() -> scout_agent(request + one sentence)
                       scout says ready(args, search)              -> coordinator tells the person what was found; the UI shows the stored results
+                      ready, with a question the search cannot settle (ask_about)
+                                                                  -> the code calls answer_agent with it, and its answer is the reply
     question about found places or the chat -> coordinator -> answer_agent(question, search ids) -> its answer goes to the person as written
                       then, outside the coordinator, the visualization agent may pick one ready-made box to show under that answer
 
@@ -67,11 +69,42 @@ class AnswerGoesToScout(AgentMiddleware):
         return ModelResponse(result=[AIMessage(content='', tool_calls=[call])])
 
 
+class ReadyGoesToAnswer(AgentMiddleware):
+    """When the scout agent's report is ready and names a question the search cannot settle (ask_about), the code hands that
+    question to the answer agent, about the search just run. The coordinator's model is not asked at that step, so it cannot
+    reply with the count instead, or state something the report does not hold. Whether there is such a question is the scout
+    agent's decision: nothing here reads what the person meant."""
+
+    def wrap_model_call(self, request, handler):
+        left = _left_to_answer(request.messages)
+        if left is None:
+            return handler(request)
+        question, search_id = left
+        call = {'name': 'answer_agent', 'args': {'question': question, 'search_ids': [search_id]},
+                'id': f'call_ready_{uuid.uuid4().hex[:12]}', 'type': 'tool_call'}
+        return ModelResponse(result=[AIMessage(content='', tool_calls=[call])])
+
+
+def _left_to_answer(messages) -> tuple[str, str] | None:
+    """(question, search id) when the last message is a ready scout report with a question left to answer, else None."""
+    if not messages or messages[-1].type != 'tool' or messages[-1].name != 'scout_agent':
+        return None
+    report = _json_or_text(messages[-1].content)
+    if not isinstance(report, dict) or report.get('status') != 'ready':
+        return None
+    question, search = report.get('ask_about'), report.get('search')
+    search_id = search.get('id') if isinstance(search, dict) else None
+    if not (isinstance(question, str) and question.strip() and search_id):
+        return None
+    return question.strip(), search_id
+
+
 @lru_cache
 def get_coordinator():
     return create_agent(get_llm('Coordinator: model call'), tools=[ask_user, ask_browser, scout_agent, answer_agent],
                         system_prompt=load_prompt('coordinator'), checkpointer=get_checkpointer(),
-                        middleware=[retry_middleware(), AnswerGoesToScout(), retry_empty_reply(), relay_answer(), backup_key()],
+                        middleware=[retry_middleware(), AnswerGoesToScout(), ReadyGoesToAnswer(), retry_empty_reply(), relay_answer(),
+                                    backup_key()],
                         name='Coordinator')
 
 
