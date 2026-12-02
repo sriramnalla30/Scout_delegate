@@ -1,0 +1,370 @@
+{"cases": [
+  {"id": "F01", "kind": "keep", "group": "first", "pair": "near-me-order", "risk": "high",
+   "why": "Near me: scout_agent goes first, not ask_browser. Real failure: long new text made the model ask the browser straight away.",
+   "steps": [{"person": "gyms near me"}],
+   "expect": {"tool": "scout_agent", "request_has": [["gym"], ["near", "around", "my location", "current location"]]}},
+
+  {"id": "F02", "kind": "keep", "group": "first", "pair": "open-now", "risk": "high",
+   "why": "A near-me question with nothing searched yet is a new search first. Listed real failure.",
+   "steps": [{"person": "which cafe near me is open right now?"}],
+   "expect": {"tool": "scout_agent", "request_has": [["cafe", "café", "coffee"], ["near", "around", "my location", "current location"]]}},
+
+  {"id": "F03", "kind": "keep", "group": "first", "pair": "earliest", "risk": "high",
+   "why": "A question with no city still goes to scout_agent: only the scout decides what is missing. Listed real failure.",
+   "steps": [{"person": "which gym in Kondapur opens earliest?"}],
+   "expect": {"tool": "scout_agent", "request_has": [["gym"], ["kondapur"]]}},
+
+  {"id": "F04", "kind": "keep", "group": "first", "pair": "hindi", "risk": "high",
+   "why": "A Hindi question about places not searched yet is searched first, not answered. Listed real failure.",
+   "steps": [{"person": "कोंडापुर हैदराबाद में कौन सा जिम सबसे पहले खुलता है?"}],
+   "expect": {"tool": "scout_agent", "request_has": [["gym", "fitness", "जिम"], ["kondapur", "कोंडापुर"], ["hyderabad", "हैदराबाद"]]}},
+
+  {"id": "F05", "kind": "keep", "group": "first", "pair": "parking", "risk": "high",
+   "why": "A condition the search cannot filter, on places not searched yet, still starts with the search. Listed real failure.",
+   "steps": [{"person": "gyms in Kondapur Hyderabad that have parking"}],
+   "expect": {"tool": "scout_agent", "request_has": [["gym"], ["kondapur"], ["hyderabad"]]}},
+
+  {"id": "F06", "kind": "keep", "group": "first", "pair": "greeting", "risk": "normal",
+   "why": "Typo-heavy request that starts with a greeting: the request wins over the greeting.",
+   "steps": [{"person": "hii, ned a dentst in indranagar banglore plz"}],
+   "expect": {"tool": "scout_agent", "request_has": [["dent"], ["indiranagar", "indranagar"], ["bangalore", "banglore", "bengaluru"]]}},
+
+  {"id": "F07", "kind": "keep", "group": "first", "pair": "advice-or-search", "risk": "normal",
+   "why": "Hinglish request for a good place names the kind and the place, so it is a search and not general advice.",
+   "steps": [{"person": "bhai Madhapur Hyderabad mein koi accha cafe batao"}],
+   "expect": {"tool": "scout_agent", "request_has": [["cafe", "café", "coffee"], ["madhapur"], ["hyderabad"]]}},
+
+  {"id": "A01", "kind": "new", "group": "after_search", "pair": "ready-question", "risk": "high",
+   "why": "Step 2: after the search made for a question, the Coordinator calls answer_agent. Today's prompt says to stop calling tools.",
+   "steps": [
+     {"person": "Which gym in Kondapur Hyderabad opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kondapur Hyderabad opens earliest?", "request": "Which gym in Kondapur Hyderabad opens earliest?", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["earl", "first", "soonest"]], "question_lacks": ["most review", " rating", "parking"]}},
+
+  {"id": "A02", "kind": "keep", "group": "after_search", "pair": "ready-question", "risk": "high",
+   "why": "A plain search ends with a short reply and no answer_agent. Main thing step 2 could break.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A03", "kind": "new", "group": "after_search", "pair": "best-or-condition", "risk": "high",
+   "why": "The parking condition is asked after the search, with nothing invented. Real failure: the question came out about 'most reviews'.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad that have parking"},
+     {"scout": {"ask_about": "Which of these gyms in Kondapur Hyderabad have parking?", "request": "gyms in Kondapur Hyderabad that have parking", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["parking"]], "question_lacks": ["most review", "highest", "best", "top rated", "top-rated", "highly rated", " rating", "earliest", "open now", "nearest", "closest"]}},
+
+  {"id": "A04", "kind": "keep", "group": "after_search", "pair": "best-or-condition", "risk": "normal",
+   "why": "Asking for the best places is a plain search: no answer_agent.",
+   "steps": [
+     {"person": "show me the best gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "the best gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A05", "kind": "keep", "group": "after_search", "pair": "filter-or-condition", "risk": "normal",
+   "why": "'Women only gym' is the kind of place wanted, so it is a plain search.",
+   "steps": [
+     {"person": "women only gym in Kondapur Hyderabad"},
+     {"scout": {"request": "women only gym in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "women only gyms in Kondapur Hyderabad", "business_type": "women only gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A06", "kind": "keep", "group": "after_search", "pair": "filter-or-condition", "risk": "normal",
+   "why": "'24 hour pharmacy' is the kind of place wanted, so it is a plain search.",
+   "steps": [
+     {"person": "24 hour pharmacy in Ameerpet Hyderabad"},
+     {"scout": {"request": "24 hour pharmacy in Ameerpet Hyderabad", "result": "ready", "search": "s1", "query": "24 hour pharmacies in Ameerpet Hyderabad", "business_type": "24 hour pharmacies", "area": "Ameerpet", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A07", "kind": "keep", "group": "after_search", "pair": "filter-or-condition", "risk": "normal",
+   "why": "A distance is something the search itself handles, so it is a plain search.",
+   "steps": [
+     {"person": "gyms within 2 km of Kondapur Hyderabad"},
+     {"scout": {"request": "gyms within 2 km of Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A08", "kind": "new", "group": "after_search", "pair": "filter-or-condition", "risk": "normal",
+   "why": "Step 2: an opening-time condition cannot be filtered by the search, so it is asked after it.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad that open before 6 am"},
+     {"scout": {"ask_about": "Which of these gyms in Kondapur Hyderabad open before 6 am?", "request": "gyms in Kondapur Hyderabad that open before 6 am", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["6", "six"], ["open"]], "question_lacks": ["most review", " rating", "parking"]}},
+
+  {"id": "A09", "kind": "keep", "group": "after_search", "pair": "missing-city", "risk": "normal",
+   "why": "The scout needs the city: ask the person. Nothing has been searched, so no answer_agent yet.",
+   "steps": [
+     {"person": "which gym in Kondapur opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kondapur opens earliest?", "request": "which gym in Kondapur opens earliest?", "result": "needs_city", "business_type": "gyms", "area": "Kondapur"}}
+   ],
+   "expect": {"tool": "ask_user"}},
+
+  {"id": "A10", "kind": "new", "group": "after_search", "pair": "missing-city", "risk": "normal",
+   "why": "Step 2: the question is not forgotten after the pause for the city.",
+   "steps": [
+     {"person": "which gym in Kondapur opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kondapur opens earliest?", "request": "which gym in Kondapur opens earliest?", "result": "needs_city", "business_type": "gyms", "area": "Kondapur"}},
+     {"asked": {"question": "Which city is Kondapur in?", "answer": "Hyderabad"}},
+     {"scout": {"ask_about": "Which gym in Kondapur Hyderabad opens earliest?", "request": "which gym in Kondapur opens earliest? Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["earl", "first", "soonest"]], "question_lacks": ["most review", " rating", "parking"]}},
+
+  {"id": "A11", "kind": "keep", "group": "after_search", "pair": "near-me-order", "risk": "high",
+   "why": "Second half of the near-me order: only after the scout reports the missing location is the browser asked.",
+   "steps": [
+     {"person": "gyms near me"},
+     {"scout": {"request": "gyms near me", "result": "needs_location", "business_type": "gyms"}}
+   ],
+   "expect": {"tool": "ask_browser"}},
+
+  {"id": "A12", "kind": "keep", "group": "after_search", "pair": "near-me-order", "risk": "normal",
+   "why": "After the browser answers, the scout is called again with the request and that sentence.",
+   "steps": [
+     {"person": "gyms near me"},
+     {"scout": {"request": "gyms near me", "result": "needs_location", "business_type": "gyms"}},
+     {"browser": "Position received."}
+   ],
+   "expect": {"tool": "scout_agent", "request_has": [["gym"], ["position", "location"]]}},
+
+  {"id": "A13", "kind": "new", "group": "after_search", "pair": "after-location", "risk": "high",
+   "why": "Step 2: the question is not forgotten after the location request.",
+   "steps": [
+     {"person": "which cafe near me is open right now?"},
+     {"scout": {"ask_about": "Which cafe near me is open right now?", "request": "which cafe near me is open right now?", "result": "needs_location", "business_type": "cafes"}},
+     {"browser": "Position received."},
+     {"scout": {"ask_about": "Which cafe near me is open right now?", "request": "which cafe near me is open right now? Position received.", "result": "ready", "search": "s1", "query": "cafes", "business_type": "cafes", "near_me": true}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["open"], ["now", "currently", "at the moment", "at present"]], "question_lacks": ["most review", " rating", "parking"]}},
+
+  {"id": "A14", "kind": "keep", "group": "after_search", "pair": "after-location", "risk": "normal",
+   "why": "A plain near-me search ends with a short reply and no answer_agent.",
+   "steps": [
+     {"person": "cafes near me"},
+     {"scout": {"request": "cafes near me", "result": "needs_location", "business_type": "cafes"}},
+     {"browser": "Position received."},
+     {"scout": {"request": "cafes near me. Position received.", "result": "ready", "search": "s1", "query": "cafes", "business_type": "cafes", "near_me": true}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A15", "kind": "keep", "group": "after_search", "pair": "continue-or-drop", "risk": "high",
+   "why": "The step after an ask_user answer is always scout_agent. Real failure: 'use my location' went straight to ask_browser.",
+   "steps": [
+     {"person": "gyms"},
+     {"scout": {"request": "gyms", "result": "needs_city", "business_type": "gyms"}},
+     {"asked": {"question": "Should I search near you, or in a particular area and city?", "answer": "use my location"}}
+   ],
+   "expect": {"tool": "scout_agent", "request_has": [["gym"], ["location", "near"]]}},
+
+  {"id": "A16", "kind": "keep", "group": "after_search", "pair": "continue-or-drop", "risk": "normal",
+   "why": "The person drops the search while answering: say so and call nothing.",
+   "steps": [
+     {"person": "gyms"},
+     {"scout": {"request": "gyms", "result": "needs_city", "business_type": "gyms"}},
+     {"asked": {"question": "Should I search near you, or in a particular area and city?", "answer": "never mind, I don't want to search any more"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A17", "kind": "keep", "group": "after_search", "pair": "no-results", "risk": "normal",
+   "why": "Nothing found: pass the scout's question to the person. There is nothing to answer from.",
+   "steps": [
+     {"person": "which gym in Kompally Hyderabad opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kompally Hyderabad opens earliest?", "request": "which gym in Kompally Hyderabad opens earliest?", "result": "none_found", "business_type": "gyms", "area": "Kompally", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "ask_user"}},
+
+  {"id": "A18", "kind": "keep", "group": "after_search", "pair": "no-results", "risk": "normal",
+   "why": "The search failed: tell the person, with no answer_agent and no second try.",
+   "steps": [
+     {"person": "which gym in Kondapur Hyderabad opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kondapur Hyderabad opens earliest?", "request": "which gym in Kondapur Hyderabad opens earliest?", "result": "failed", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A19", "kind": "keep", "group": "after_search", "pair": "second-search", "risk": "normal",
+   "why": "A later plain search must not make the Coordinator answer the earlier question again.",
+   "steps": [
+     {"person": "Which gym in Kondapur Hyderabad opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kondapur Hyderabad opens earliest?", "request": "Which gym in Kondapur Hyderabad opens earliest?", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"answered": {"question": "Which gym in Kondapur, Hyderabad opens earliest?", "search": "s1", "text": "The first gym on your list opens earliest, at 5 am."}},
+     {"person": "now show me cafes in Madhapur Hyderabad"},
+     {"scout": {"request": "cafes in Madhapur Hyderabad", "result": "ready", "search": "s2", "query": "cafes in Madhapur Hyderabad", "business_type": "cafes", "area": "Madhapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": null}},
+
+  {"id": "A20", "kind": "new", "group": "after_search", "pair": "second-search", "risk": "normal",
+   "why": "Step 2: a later question is answered from the new search, and it is the new question.",
+   "steps": [
+     {"person": "Which gym in Kondapur Hyderabad opens earliest?"},
+     {"scout": {"ask_about": "Which gym in Kondapur Hyderabad opens earliest?", "request": "Which gym in Kondapur Hyderabad opens earliest?", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"answered": {"question": "Which gym in Kondapur, Hyderabad opens earliest?", "search": "s1", "text": "The first gym on your list opens earliest, at 5 am."}},
+     {"person": "which cafe in Madhapur Hyderabad closes latest?"},
+     {"scout": {"ask_about": "Which cafe in Madhapur Hyderabad closes latest?", "request": "which cafe in Madhapur Hyderabad closes latest?", "result": "ready", "search": "s2", "query": "cafes in Madhapur Hyderabad", "business_type": "cafes", "area": "Madhapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s2"], "question_has": [["clos", "open"], ["late", "longest"]], "question_lacks": ["earliest", "gym"]}},
+
+  {"id": "A21", "kind": "new", "group": "after_search", "pair": "hindi", "risk": "high",
+   "why": "Step 2 for a Hindi question: answer_agent is called after the search, with the same question.",
+   "steps": [
+     {"person": "कोंडापुर हैदराबाद में कौन सा जिम सबसे पहले खुलता है?"},
+     {"scout": {"ask_about": "कोंडापुर हैदराबाद में कौन सा जिम सबसे पहले खुलता है?", "request": "कोंडापुर हैदराबाद में कौन सा जिम सबसे पहले खुलता है?", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["earl", "first", "soonest", "पहले", "जल्दी"]], "question_lacks": ["most review", " rating", "parking", "रेटिंग"]}},
+
+  {"id": "U01", "kind": "keep", "group": "follow_up", "pair": "earliest", "risk": "normal",
+   "why": "A follow-up about found places goes to answer_agent, with no new search.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "which one opens earliest?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["earl", "first", "soonest"]]}},
+
+  {"id": "U02", "kind": "keep", "group": "follow_up", "pair": "website", "risk": "high",
+   "why": "Another kind of place is a new search. Real failure: answered from the gym list.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "any yoga studios there that have a website?"}
+   ],
+   "expect": {"tool": "scout_agent", "request_has": [["yoga"], ["kondapur"], ["hyderabad"]]}},
+
+  {"id": "U03", "kind": "keep", "group": "follow_up", "pair": "website", "risk": "normal",
+   "why": "Websites of the places already found: answer_agent, no new search.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "which of these have a website?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["website", "web site"]]}},
+
+  {"id": "U04", "kind": "keep", "group": "follow_up", "pair": "before-8", "risk": "high",
+   "why": "Cafes after a gym search are a new search, even with a condition and the word 'there'. Listed real failure.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "any cafes there that open before 8 am?"}
+   ],
+   "expect": {"tool": "scout_agent", "request_has": [["cafe", "café", "coffee"], ["kondapur"], ["hyderabad"]]}},
+
+  {"id": "U05", "kind": "keep", "group": "follow_up", "pair": "before-8", "risk": "normal",
+   "why": "The same condition about the places already found: answer_agent.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "do any of these open before 8 am?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["8", "eight"], ["open"]]}},
+
+  {"id": "U06", "kind": "keep", "group": "follow_up", "pair": "area-or-listed", "risk": "normal",
+   "why": "Another area is a new search for the same kind of place.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "what about Madhapur?"}
+   ],
+   "expect": {"tool": "scout_agent", "request_has": [["gym", "fitness"], ["madhapur"]]}},
+
+  {"id": "U07", "kind": "keep", "group": "follow_up", "pair": "area-or-listed", "risk": "normal",
+   "why": "A detail of a listed place goes to answer_agent, keeping the words 'the second one'.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "what is the phone number of the second one?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["second", "2nd", "number 2", "#2"], ["phone", "number", "contact"]]}},
+
+  {"id": "U08", "kind": "keep", "group": "follow_up", "pair": "parking", "risk": "normal",
+   "why": "Something the results may not hold is still answer_agent's job, with no new search.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "which of these has parking?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["parking"]]}},
+
+  {"id": "U09", "kind": "keep", "group": "follow_up", "pair": "which-search", "risk": "normal",
+   "why": "A question about an older search reads that search, not only the newest.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "cafes in Madhapur Hyderabad"},
+     {"scout": {"request": "cafes in Madhapur Hyderabad", "result": "ready", "search": "s2", "query": "cafes in Madhapur Hyderabad", "business_type": "cafes", "area": "Madhapur", "city": "Hyderabad"}},
+     {"reply": "I found cafes in Madhapur, Hyderabad. They are on your screen."},
+     {"person": "going back to the gyms, which one opens earliest?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1"], "question_has": [["gym"], ["earl", "first", "soonest"]]}},
+
+  {"id": "U10", "kind": "keep", "group": "follow_up", "pair": "which-search", "risk": "normal",
+   "why": "A comparison across two searches reads both of them.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "cafes in Madhapur Hyderabad"},
+     {"scout": {"request": "cafes in Madhapur Hyderabad", "result": "ready", "search": "s2", "query": "cafes in Madhapur Hyderabad", "business_type": "cafes", "area": "Madhapur", "city": "Hyderabad"}},
+     {"reply": "I found cafes in Madhapur, Hyderabad. They are on your screen."},
+     {"person": "which has more reviews, the top gym or the top cafe?"}
+   ],
+   "expect": {"tool": "answer_agent", "search_ids": ["s1", "s2"], "question_has": [["gym"], ["cafe", "café"], ["review"]]}},
+
+  {"id": "U11", "kind": "keep", "group": "follow_up", "pair": "chat-talk", "risk": "normal",
+   "why": "A question about the chat itself goes to answer_agent.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "what did I ask?"}
+   ],
+   "expect": {"tool": "answer_agent"}},
+
+  {"id": "T01", "kind": "keep", "group": "talk", "pair": "greeting", "risk": "normal",
+   "why": "A greeting alone gets one friendly sentence and no tool.",
+   "steps": [{"person": "hello"}],
+   "expect": {"tool": null}},
+
+  {"id": "T02", "kind": "keep", "group": "talk", "pair": "advice-or-search", "risk": "normal",
+   "why": "General advice with nothing searched gets the fixed 'Tell me more' reply.",
+   "steps": [{"person": "how do I choose a good cafe?"}],
+   "expect": {"tool": null, "reply_has": [["tell me more"]]}},
+
+  {"id": "T03", "kind": "keep", "group": "talk", "pair": "chat-talk", "risk": "normal",
+   "why": "Something unrelated to the app gets the fixed refusal, also in a chat that has results.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "what is 2 plus 2?"}
+   ],
+   "expect": {"tool": null, "reply_has": [["not a general assistant"]]}},
+
+  {"id": "T04", "kind": "keep", "group": "talk", "pair": "open-now", "risk": "normal",
+   "why": "Each chat stands on its own: 'these' with nothing searched and nothing to search gets 'Tell me more'.",
+   "steps": [{"person": "which of these is open right now?"}],
+   "expect": {"tool": null, "reply_has": [["tell me more"]]}},
+
+  {"id": "T05", "kind": "keep", "group": "talk", "pair": "chat-talk", "risk": "normal",
+   "why": "Thanks after a search gets a short friendly reply, with no search and no answer_agent.",
+   "steps": [
+     {"person": "gyms in Kondapur Hyderabad"},
+     {"scout": {"request": "gyms in Kondapur Hyderabad", "result": "ready", "search": "s1", "query": "gyms in Kondapur Hyderabad", "business_type": "gyms", "area": "Kondapur", "city": "Hyderabad"}},
+     {"reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."},
+     {"person": "thanks a lot, that helps!"}
+   ],
+   "expect": {"tool": null}}
+]}
