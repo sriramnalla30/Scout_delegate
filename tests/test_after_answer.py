@@ -55,7 +55,7 @@ class WholeTurn(unittest.TestCase):
 
     def check_handed_to_the_scout(self, events):
         self.assertEqual([e['name'] for e in events if e['type'] == 'tool_call'], ['scout_agent', 'ask_browser'])
-        self.assertEqual(self.inputs[1], f'{REQUEST}. Answer: use my location')
+        self.assertEqual(self.inputs[1], f"Request: {REQUEST}. Answer: use my location\nThe person's own words: {REQUEST}")
         self.assertEqual([e['type'] for e in events][-2:], ['browser', 'done'])  # the scout asked for the location, so the browser is asked
         self.assertNotIn('interrupt', [e['type'] for e in events])
 

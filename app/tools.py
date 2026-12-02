@@ -97,8 +97,17 @@ def _log_stop(what: str, error: Exception) -> None:
     log.warning('%s stopped with %s', what, type(error).__name__, exc_info=None if isinstance(error, APIError) else error)
 
 
+def _persons_newest_words(messages) -> str:
+    """The text of the person's newest message in this chat, exactly as they wrote it ('' when there is none). An answer to a
+    question the app asked is not a message: it comes back as the question tool's result, so this stays the message that started the request."""
+    for message in reversed(messages or []):
+        if getattr(message, 'type', None) == 'human':
+            return _text(message.content).strip()
+    return ''
+
+
 @tool
-def scout_agent(request: str) -> dict:
+def scout_agent(request: str, runtime: ToolRuntime) -> dict:
     """Hand a place request to the scout agent. It finds the map pin, searches for places and returns
     {"status": "ready" | "needs_input" | "failed", ...}. With ready it also returns what the search found
     (the app shows the full results). With needs_input it returns the question to ask the person.
@@ -110,10 +119,14 @@ def scout_agent(request: str) -> dict:
     thread = _thread_id()
     position, device = location.state(thread), location.current(thread)
     line = position_line(position)
+    # The scout is given the request AND the person's own newest message, copied by the code without reading it: the coordinator
+    # rewrites the request and may lose a brand or a question on the way. The scout (a model) judges the meaning of the words.
+    words = _persons_newest_words(runtime.state.get('messages'))
+    given = f'Request: {request}' + (f"\nThe person's own words: {words}" if words else '') + (f'\n\n{line}' if line else '')
     seen, final = 0, {}
     error = None
     try:
-        for state in get_scout_agent().stream({'messages': [{'role': 'user', 'content': request + (f'\n\n{line}' if line else '')}]}, stream_mode='values'):
+        for state in get_scout_agent().stream({'messages': [{'role': 'user', 'content': given}]}, stream_mode='values'):
             for message in state['messages'][seen:]:
                 if message.type == 'ai' and message.tool_calls:
                     for call in message.tool_calls:
