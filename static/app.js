@@ -289,6 +289,7 @@ function handle(ev) {
       } else if (ev.name === 'ask_user') think('Got your answer', short(ev.data, 100));
       else if (ev.name === 'ask_browser') answeredDevice(ev.data);
       else if (ev.name === 'answer_agent' && ev.data && typeof ev.data === 'object') {
+        turnWork = '';  // the answer is this turn's reply, even right after a search: it gets the heading of any follow-up answer
         think(...explainAnswer(ev.data));
         if (typeof Panel !== 'undefined') Panel.answered(ev.data);  // the searches it read move to the right
       }
