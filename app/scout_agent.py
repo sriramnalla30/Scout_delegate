@@ -44,6 +44,7 @@ class Report(BaseModel):
     args: GmapsArgs | None = Field(default=None, description='Search tool arguments, only when status is ready.')
     problem: str | None = Field(default=None, description='What went wrong when status is failed.')
     use_device_location: bool | None = Field(default=False, description='True only for a near-me request when the input ends with the line DEVICE LOCATION: available. Then status is ready and the app searches around the position. False otherwise.')
+    ask_about: str | None = Field(default=None, description="One standalone question the person asked about the places that a list search cannot settle (opening or closing times, parking, website, phone, delivery, comparing places), or null. A condition that is part of the kind of place (women only, 24 hour), a distance, or 'best' is not a question.")
 
     @field_validator('missing', mode='before')
     @classmethod
@@ -97,10 +98,21 @@ def _near_me(out: Report, position: str, radius: int | None, lang: str) -> dict 
     return out.model_dump()
 
 
+NOTHING = ('', 'null', 'none', 'n/a', 'na', '-')  # what a model may write in a text field when it means "no value"
+
+
+def _asked(value) -> str | None:
+    """The question the model wrote in ask_about, or None. The word for "nothing" is not a question: it must never reach the answer agent."""
+    if not isinstance(value, str) or value.strip().lower() in NOTHING:
+        return None
+    return value.strip()
+
+
 def finalize(result: Report, position: str = NOT_ASKED) -> dict:
     """Enforce the rules in code so the status can be trusted whatever the model wrote.
     `position` is HELD, UNAVAILABLE or NOT_ASKED: what the app knows about the device position for this request."""
     out = result.model_copy(deep=True)
+    out.ask_about = _asked(out.ask_about)
     radius = out.args.radius_m if out.args else None
     lang = out.args.lang if out.args else 'en'
     near = _near_me(out, position, radius, lang)
@@ -179,15 +191,45 @@ def _place_of(messages, args: dict) -> dict:
     return {}
 
 
+def _written(messages) -> dict:
+    """The arguments of the newest report the model wrote, whether or not it was accepted, or {} when it wrote none."""
+    for message in reversed(messages):
+        if getattr(message, 'type', None) == 'ai':
+            for call in reversed(message.tool_calls):
+                if call['name'] == 'Report':
+                    return call['args']
+    return {}
+
+
+def _kind_of(query: str, place: dict) -> str | None:
+    """The business type in a search text of the scout's own form, "<business type> in <Area> <City>", for the area and city
+    the map lookup was given. None for a text of any other form."""
+    area, city = place.get('area'), place.get('city')
+    ending = f' in {area} {city}'
+    if not (area and city and query.lower().endswith(ending.lower())):
+        return None
+    return query[:-len(ending)].strip() or None
+
+
 def rescue(messages) -> dict | None:
     """A finished report built from the newest successful search, for when the scout model cannot write its own: the places
-    are already found and saved, so they still reach the person. None when no search stored anything."""
+    are already found and saved, so they still reach the person. None when no search stored anything.
+    What only the model knows (the question left to answer, the business type) is taken from the newest report it wrote. It
+    often wrote none (a rate limit stops that very call): then the business type is read from its search text, and the
+    question stays unknown."""
     stored = _stored(messages)
     if not stored:
         return None
     ran = stored[-1]
     place = _place_of(messages, ran['args'])
-    report = Report(status='ready', area=place.get('area'), city=place.get('city')).model_dump()
+    written = _written(messages)
+
+    def text(name: str) -> str | None:
+        value = written.get(name)
+        return value.strip() or None if isinstance(value, str) else None
+
+    report = Report(status='ready', business_type=text('business_type') or _kind_of(ran['args']['query'], place),
+                    area=place.get('area'), city=place.get('city'), ask_about=_asked(written.get('ask_about'))).model_dump()
     return {**report, 'args': _hidden(ran['args']), 'search': _found(ran)}
 
 

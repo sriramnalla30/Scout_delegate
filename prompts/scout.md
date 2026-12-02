@@ -33,3 +33,4 @@ Field rules
 - args.radius_m: null unless a distance is stated ("within 2 km" means 2000).
 - args.lang: "en" unless another language is requested; then its two-letter code.
 - Leave args null unless status is ready. Use status failed only for an unexpected problem, and describe it in problem.
+- ask_about: when the person also asks something about the places that the search cannot settle, write it as one full question sentence in the person's language, for example "Which of these dentists are open on Sunday?". Judge by meaning, in any language. Times (open now, before or after a time, earliest, latest) and details (parking, website, phone, delivery) always go here, even when written as a condition such as "pharmacies open after 10 pm". Only "24 hour" and "women only" are part of the kind of place. A distance or "best" is not a question. Otherwise null. Fill it in every report.

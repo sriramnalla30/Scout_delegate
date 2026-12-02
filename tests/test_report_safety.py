@@ -134,8 +134,8 @@ class Rescue(unittest.TestCase):
         out = scout_agent.rescue([*geocoded(), *searched(ran()), *geocoded('Indiranagar', call_id='g2'), *searched(newest, 'p2'), *searched(broken(), 'p3')])
         self.assertEqual(set(out), set(Report(status='ready').model_dump()) | {'search'})
         self.assertEqual({k: v for k, v in out.items() if k not in ('args', 'search')},
-                         {'status': 'ready', 'business_type': None, 'area': 'Indiranagar', 'city': 'Bangalore', 'missing': [],
-                          'question': None, 'problem': None, 'use_device_location': False})
+                         {'status': 'ready', 'business_type': 'yoga', 'area': 'Indiranagar', 'city': 'Bangalore', 'missing': [],
+                          'question': None, 'problem': None, 'use_device_location': False, 'ask_about': None})
         self.assertEqual(out['args'], newest['args'])
         self.assertEqual(out['search'], {'id': SECOND, 'count': 3, 'cached': False, 'elapsed_ms': 5,
                                          'highlights': newest['highlights'], 'top': newest['top']})
