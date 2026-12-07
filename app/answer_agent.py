@@ -38,22 +38,40 @@ def ask_scout(request: str) -> str:
     return json.dumps({'search_again': request.strip()})
 
 
+ASKING, AFTER_THE_SEARCH = 'The scout agent', 'After your new search'  # the two sections of prompts/answer.md of which one applies
+
+
+def system_prompt(can_search: bool) -> str:
+    """prompts/answer.md without the section that does not apply. An agent that has just had its search is not shown how to ask for one:
+    reading those rules without the tool, it wrote the search sentence to the person as its answer."""
+    head, *sections = load_prompt('answer').split('\n## ')
+    left_out = AFTER_THE_SEARCH if can_search else ASKING
+    return '\n## '.join([head, *(s for s in sections if not s.startswith(left_out))])
+
+
 @lru_cache
 def get_answer_agent(can_search: bool = False):
     """`can_search` gives the agent the ask_scout tool. It is given once in a turn (see can_search_again), so the two agents cannot loop."""
-    return create_agent(get_llm('Answer agent: model call'), tools=[ask_scout] if can_search else [], system_prompt=load_prompt('answer'),
+    return create_agent(get_llm('Answer agent: model call'), tools=[ask_scout] if can_search else [], system_prompt=system_prompt(can_search),
                         middleware=[retry_middleware(), retry_empty_reply(), backup_key()], name='Answer agent')
 
 
-def can_search_again(messages) -> bool:
-    """True unless, since the person's newest message, the answer agent already asked for a new search. Answers to the app's own
-    questions (ask_user, ask_browser) are not messages, so they stay in the same turn."""
+def search_request(messages) -> dict | None:
+    """The answer agent's request for a new search since the person's newest message ({"search_again", "searches", ...}), or None.
+    Answers to the app's own questions (ask_user, ask_browser) are not messages, so they stay in the same turn."""
     for message in reversed(messages):
         if getattr(message, 'type', None) == 'human':
-            return True
-        if getattr(message, 'type', None) == 'tool' and message.name == 'answer_agent' and json_of(message.content).get('status') == 'needs_search':
-            return False
-    return True
+            return None
+        if getattr(message, 'type', None) == 'tool' and message.name == 'answer_agent':
+            result = json_of(message.content)
+            if result.get('status') == 'needs_search':
+                return result
+    return None
+
+
+def can_search_again(messages) -> bool:
+    """True unless, since the person's newest message, the answer agent already asked for a new search."""
+    return search_request(messages) is None
 
 
 def choose(found: list[dict], search_ids) -> list[dict]:
@@ -80,6 +98,10 @@ def build_input(question: str, messages, docs: list[dict], others: list[dict], n
                 'SAVED SEARCH RESULTS:\n' + '\n\n'.join(results)]
     if others:
         sections.append('Other searches in this chat, not included here: ' + '; '.join(_named(s) for s in others))
+    asked = search_request(messages)
+    if asked is not None:
+        sections.append(f'THE SEARCH YOU ASKED FOR HAS RUN ("{asked.get("search_again") or ""}"): the last search above holds what it found. '
+                        'Answer the question now, in words.')
     return '\n\n'.join(sections)
 
 

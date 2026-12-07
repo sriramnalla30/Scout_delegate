@@ -374,7 +374,7 @@ class Answer(WithAnswerModel):
                                'searches': [{'id': 'saaaaaaaaaaaa', 'query': 'gyms in Kondapur Hyderabad', 'count': 6}]})
         self.assertEqual(len(model.seen), 1)
         self.assertEqual([m.type for m in model.seen[0]], ['system', 'human'])
-        self.assertEqual(model.seen[0][0].content, load_prompt('answer'))
+        self.assertEqual(model.seen[0][0].content, answer_agent.system_prompt(False))
         text = asked(model)
         for needle in ('QUESTION (from the coordinator):\nWhich gym opens earliest?',
                        "THE PERSON'S OWN WORDS (latest message):\nwhich one opens earliest?",

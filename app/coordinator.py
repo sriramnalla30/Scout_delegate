@@ -28,7 +28,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from app import config, location, observability, visual_agent
-from app.answer_agent import RELAY_STEP, can_search_again, relay_answer
+from app.answer_agent import RELAY_STEP, can_search_again, relay_answer, search_request
 from app.llm import backup_key, get_llm, retry_empty_reply, retry_middleware
 from app.prompts import load_prompt
 from app.tools import answer_agent, ask_browser, ask_user, scout_agent
@@ -73,14 +73,19 @@ class ReadyGoesToAnswer(AgentMiddleware):
     """When the scout agent's report is ready and names a question the search cannot settle (ask_about), the code hands that
     question to the answer agent, about the search just run. The coordinator's model is not asked at that step, so it cannot
     reply with the count instead, or state something the report does not hold. Whether there is such a question is the scout
-    agent's decision: nothing here reads what the person meant."""
+    agent's decision: nothing here reads what the person meant.
+    When the search was one the answer agent itself asked for, it also gets the list it asked from: that list holds the place the
+    person named ("the first gym"), without which the new places cannot be compared with it."""
 
     def wrap_model_call(self, request, handler):
         left = _left_to_answer(request.messages)
         if left is None:
             return handler(request)
         question, search_id = left
-        call = {'name': 'answer_agent', 'args': {'question': question, 'search_ids': [search_id]},
+        asked = search_request(request.messages) or {}
+        listed = [s['id'] for s in asked.get('searches') or [] if isinstance(s, dict) and s.get('id')]
+        search_ids = list(dict.fromkeys([*listed[-1:], search_id]))  # the answer agent reads at most two
+        call = {'name': 'answer_agent', 'args': {'question': question, 'search_ids': search_ids},
                 'id': f'call_ready_{uuid.uuid4().hex[:12]}', 'type': 'tool_call'}
         return ModelResponse(result=[AIMessage(content='', tool_calls=[call])])
 

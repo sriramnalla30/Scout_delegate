@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -46,6 +47,16 @@ class TheTool(unittest.TestCase):
             with self.subTest(can_search=can_search), mock.patch.object(config, 'GROQ_API_KEY', 'fake-key'),                     mock.patch.object(answer_agent, 'create_agent') as create:
                 answer_agent.get_answer_agent.__wrapped__(can_search)
             self.assertEqual([t.name for t in create.call_args.kwargs['tools']], names)
+
+    def test_how_to_ask_for_a_search_is_shown_only_while_it_may_ask(self):
+        # shown to an agent that has just had its search, these rules made it write the search sentence as its answer
+        for can_search in (True, False):
+            with self.subTest(can_search=can_search), mock.patch.object(config, 'GROQ_API_KEY', 'fake-key'),                     mock.patch.object(answer_agent, 'create_agent') as create:
+                answer_agent.get_answer_agent.__wrapped__(can_search)
+            prompt = create.call_args.kwargs['system_prompt']
+            self.assertEqual('call ask_scout' in prompt, can_search)
+            self.assertEqual('never give a search request as your answer' in prompt, not can_search)
+            self.assertIn('Use only facts written in the input', prompt)
 
     def test_the_description_says_when_to_use_it_and_when_not(self):
         text = answer_agent.ask_scout.description
@@ -93,6 +104,20 @@ class TheAnswer(unittest.TestCase):
         out, _ = self.run_answer({'messages': [broken]})
         self.assertNotEqual(out['status'], 'needs_search')
         self.assertTrue(out['answer'])  # the person always gets words
+
+    def test_it_is_told_when_the_search_it_asked_for_has_run(self):
+        asked_already = [HumanMessage(NEW_QUESTION), call('answer_agent', question=NEW_QUESTION), needs_search()]
+        for messages, told in (([HumanMessage(NEW_QUESTION)], False), (asked_already, True), ([*asked_already, HumanMessage('and parking?')], False)):
+            with self.subTest(told=told):
+                text = answer_agent.build_input(NEW_QUESTION, messages, [], [], datetime.now(timezone.utc))
+                self.assertEqual('THE SEARCH YOU ASKED FOR HAS RUN' in text, told)
+                if told:
+                    self.assertIn(AGAIN, text.split('THE SEARCH YOU ASKED FOR HAS RUN')[1])
+
+    def test_the_prompt_says_to_answer_in_words_going_by_the_addresses(self):
+        prompt = Path(answer_agent.__file__).resolve().parent.parent.joinpath('prompts', 'answer.md').read_text('utf-8')
+        self.assertIn('never give a search request as your answer', prompt)
+        self.assertIn('going by the address', prompt)
 
     def test_the_tool_tells_the_answer_agent_whether_it_may_search(self):
         seen = {}
@@ -185,6 +210,14 @@ class WholeTurn(unittest.TestCase):
         self.assertIn(AGAIN, self.scouted[0])
         self.assertEqual(events[-1], {'type': 'done', 'waiting': False})
         self.assertEqual(len(self.model.efforts), 1)
+
+    def test_the_second_time_it_reads_the_list_it_asked_from_as_well_as_the_new_one(self):
+        listed = 's0ldgymlist'  # the search holding the place the person named, e.g. "the 3rd shop"
+        wants = {'status': 'needs_search', 'answer': '', 'search_again': AGAIN, 'searches': [{'id': listed, 'query': 'shops', 'count': 5}]}
+        done = {'status': 'answered', 'answer': self.FINAL, 'searches': []}
+        thread = self.start([call('answer_agent', question=NEW_QUESTION, search_ids=[listed])], [ready(ask_about=NEW_QUESTION)], [wants, done])
+        list(coordinator.stream_events(thread, NEW_QUESTION))
+        self.assertEqual(self.answers[1], (NEW_QUESTION, [listed, FIRST], False))
 
     def test_a_second_search_request_in_the_same_turn_is_never_run(self):
         wants = {'status': 'needs_search', 'answer': '', 'search_again': AGAIN, 'searches': []}
