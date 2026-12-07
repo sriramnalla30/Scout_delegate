@@ -285,8 +285,9 @@ class ReplyText(Node):
 
 SENDING = '''
 const log = []; let busy = false, locked = false, threadId = 'thread123';
-const cancelLocating = () => {}, record = () => {}, renderHistory = () => {}, addUser = () => {}, autosize = () => {},
+const cancelLocating = () => {}, record = () => {}, save = () => {}, renderHistory = () => {}, addUser = () => {}, autosize = () => {},
   setBusy = () => {}, showTyping = () => {}, typedStep = () => {};
+let current = { id: 'thread123' };
 const box = { value: 'hello' }; const $ = () => box;
 class CustomEvent { constructor(type) { this.type = type; } }
 const document = { dispatchEvent: e => log.push([e.type, box.value]) };
@@ -310,8 +311,9 @@ class Sending(Node):
         code = ('const sent = []; ' + places
                 + 'const api = async (path, options) => { sent.push([path, JSON.parse(options.body)]); throw Error("stop here"); };'
                 'const onEvent = () => {}, save = () => {}, renderHistory = () => {}, setBusy = () => {}; let draining = null;'
+                'const working = new Map(); let signIns = 0, threadId = "t";'
                 + function('app.js', 'stream'))
-        return self.node(code, 'await stream({thread_id: "t", location_error: "denied"}); return sent;')
+        return self.node(code, 'await stream({thread_id: "t", location_error: "denied"}, {id: "t"}); return sent;')
 
     def test_every_post_carries_what_is_on_screen(self):
         out = self.posted('const Places = { screen: () => ({ sa: ["p2", "p1"] }) };')
