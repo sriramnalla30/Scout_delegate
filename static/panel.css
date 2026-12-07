@@ -26,7 +26,7 @@
 .panel-close{flex:none;width:38px;height:38px;border:0;border-radius:10px;background:none;color:var(--muted);font:22px/1 var(--sans);cursor:pointer}
 .panel-close:hover{background:#f1f5f9;color:var(--ink)}
 .panel-body{flex:1;min-height:0;background:var(--bg)}
-.panel-pane{height:100%;overflow:auto;overscroll-behavior:contain;padding:16px;container:places / inline-size}
+.panel-pane{height:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:16px;container:places / inline-size}  /* a list never scrolls sideways: everything in it wraps */
 .panel-pane[hidden]{display:none}
 /* In a narrow panel or sheet the open/closed text goes under the name, so a long one does not squeeze the name into a thin column */
 @container places (max-width:560px){.panel-pane .pl-title{flex-basis:calc(100% - 40px)}}
@@ -35,7 +35,7 @@
    The panel and the message box end at the same height; the session button moves to the top so it covers neither.
    (The exact opposite of the narrow rule, so no width in between, such as 900.5px when zoomed, falls through both.) */
 @media not all and (max-width:900px){
-  body.split main{z-index:auto;max-width:1600px;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;padding-top:20px;padding-bottom:16px}
+  body.split main{z-index:auto;max-width:2000px;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;padding-top:20px;padding-bottom:16px}  /* wide enough that the panel reaches near the right edge of a big screen, as the chat does on the left */
   body.split .tracecol{display:none}
   body.split .chatcol{min-height:calc(100vh - 100px)}
   body.split .chatcol .places-host{container:places / inline-size}

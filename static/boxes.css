@@ -1,5 +1,5 @@
 /* The one box under an answer (boxes.js): a calm white card with label and value rows. Buttons are .pl-btn (places.css). */
-.bx-host{container:box / inline-size;margin-top:12px;max-width:620px}
+.bx-host{container:box / inline-size;margin-top:12px}  /* as wide as the reply above it, on a tablet too */
 .bx{animation:rise .35s ease-out;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:0 10px 30px -20px rgba(51,65,85,.45)}
 .bx-eyebrow{margin-bottom:8px;font:500 10px var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:var(--brand-deep)}
 .bx-name{margin:0;font:600 17px/1.3 var(--serif);color:var(--ink);overflow-wrap:anywhere}

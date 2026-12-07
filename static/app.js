@@ -147,19 +147,18 @@ function foundHead(data) {
 }
 
 function addBot(text, kind) {
-  text = String(text).replace(/[\u00a0\u202f]/g, ' ').replace(/\u2011/g, '-');  // the model's unbreakable spaces and hyphens glue a list into one long "word" that is then cut anywhere
+  // the model's unbreakable spaces and hyphens glue a list into one long "word" that is then cut anywhere, and its invisible marks show as boxes in some fonts
+  text = String(text).replace(/[\u00a0\u2007\u2009\u200a\u202f\u205f\u3000]/g, ' ').replace(/\u2011/g, '-').replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '');
   started(); const m = el('div', undefined, 'msg bot' + (kind ? ' ' + kind : ''));
-  const b = el('div', undefined, 'bubble'), body = kind === 'ask' ? el('div') : b;
+  const b = el('div', undefined, 'bubble rich'), body = kind === 'ask' ? el('div', undefined, 'rich') : b;  // reply.js: a list, bold words and place numbers instead of the marks for them
   if (kind === 'ask') b.append(el('div', 'needs your input', 'tag'), body);
   m.append(head(kind === 'ask' ? askHead() : replyHead()), b); $('#thread').append(m);
   if (kind !== 'ask') lastReply = m;
   if (typeof Panel !== 'undefined') Panel.reply(m);  // the thinking line goes directly above the reply
   scrollDown();
-  if (!live || REDUCED) { body.textContent = text; return Promise.resolve(); }
-  return new Promise(done => { // type the reply out, like someone writing it
-    let i = 0; const step = Math.max(1, Math.ceil(text.length / 90));
-    const timer = setInterval(() => { i = Math.min(text.length, i + step); body.textContent = text.slice(0, i); scrollDown(); if (i >= text.length) { clearInterval(timer); done(); } }, 22);
-  });
+  if (typeof Reply === 'undefined') { body.textContent = text; return Promise.resolve(); }  // reply.js did not load: the words still show
+  if (!live || REDUCED) { Reply.render(body, text); return Promise.resolve(); }
+  return Reply.type(body, text, { step: Math.max(1, Math.ceil(text.length / 90)), ms: 22, tick: scrollDown });  // write the reply out, like someone typing
 }
 function showTyping() { hideTyping(); typingEl = el('div', undefined, 'msg bot pending'); const t = el('div', undefined, 'bubble'); const dots = el('span', undefined, 'typing'); dots.append(el('i'), el('i'), el('i')); t.append(dots); typingEl.append(head(HEAD.working), t); $('#thread').append(typingEl); scrollDown(); }
 function hideTyping() { if (typingEl) { typingEl.remove(); typingEl = null; } }
@@ -265,6 +264,7 @@ function explainScout(data) {
 }
 function explainAnswer(data) {
   if (data.status === 'gone') return ['The saved results are no longer there', undefined, 'bad'];
+  if (data.status === 'needs_search') return ['answer_agent needs one more search, so I\'ll ask scout_agent', data.search_again];
   if (data.status !== 'answered') return ['answer_agent could not answer', undefined, 'bad'];
   const read = (data.searches || []).map(s => `${s.query} (${s.count} place${s.count === 1 ? '' : 's'})`).join('; ');
   return read ? ['answer_agent read the saved results', read] : ['answer_agent answered from this chat'];

@@ -24,6 +24,7 @@ FILES = {'/': ('index.html', 'text/html'), '/config.js': ('config.js', 'text/jav
          '/auth.js': ('auth.js', 'text/javascript'), '/auth.css': ('auth.css', 'text/css'),
          '/panel.js': ('panel.js', 'text/javascript'), '/panel.css': ('panel.css', 'text/css'),
          '/boxes.js': ('boxes.js', 'text/javascript'), '/boxes.css': ('boxes.css', 'text/css'),
+         '/reply.js': ('reply.js', 'text/javascript'),
          '/car.js': ('car.js', 'text/javascript'), '/car.css': ('car.css', 'text/css')}
 THREAD_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
 logger = logging.getLogger('scout.server')
