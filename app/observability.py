@@ -4,6 +4,7 @@ Both are best-effort. If Langfuse is not configured or cannot be reached, the ap
 """
 import atexit
 import logging
+from datetime import datetime, timezone
 from functools import lru_cache
 
 from app import config
@@ -154,7 +155,7 @@ class Turn:
     would not survive that. The agent's own spans are attached to it by id instead."""
 
     def __init__(self, thread_id: str, name: str, text, tag_hitl: bool = False):
-        self.config, self._span = {}, None
+        self.config, self._span, self._searches = {}, None, set()
         client = get_langfuse()
         if client is None:
             return
@@ -176,6 +177,25 @@ class Turn:
         if self._span is not None:
             self._span.start_observation(name='HITL: answer from the person (run resumed)', as_type='event',
                                          input={'question': question}, output={'answer': answer}, metadata={'hitl': 'answered'})
+
+    def search_data(self, search_id: str | None) -> None:
+        """Logs every place of a search this turn found, once, as the text the answer agent reads (app/answer_data.py). The trace
+        of the search tool holds only the best three, and the saved search stays on the server, so without this the evals cannot
+        check a reply against all the places. That text has no pin, no coordinates and no map links, and for a search around the
+        person's own position no distances either. Best-effort: tracing never stops a turn."""
+        if self._span is None or not search_id or search_id in self._searches:
+            return
+        try:
+            from app import answer_data, searches
+            doc = searches.load(search_id)
+            if not doc:
+                return
+            self._searches.add(search_id)
+            self._span.start_observation(name='Search data: every place found', as_type='event',
+                                         input={'search_id': search_id, 'query': doc['args']['query'], 'count': len(doc['places'])},
+                                         output=answer_data.search_block(doc, 1, datetime.now(timezone.utc)), metadata={'search_id': search_id})
+        except Exception as error:
+            log.warning('could not log the search data in Langfuse: %s', type(error).__name__)
 
     def finish(self, output: str | None) -> None:
         if self._span is not None:

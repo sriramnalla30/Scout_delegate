@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 from langchain.agents import create_agent  # noqa: E402
@@ -31,6 +32,7 @@ from app import access, config, coordinator, location, observability, scout_agen
 from app.location import HELD, NOT_ASKED, UNAVAILABLE  # noqa: E402
 from app.prompts import load_prompt  # noqa: E402
 from app.scout_agent import GmapsArgs, Report  # noqa: E402
+from test_report_safety import scout_tool  # noqa: E402
 
 THREAD = 'abcdefgh12345678'
 SHARED = {'lat': 12.93524, 'lng': 77.62453, 'accuracy_m': 38.4}   # what the browser reports
@@ -153,7 +155,7 @@ class ScoutToolReadsThePosition(unittest.TestCase):
         scout, results = self.FakeScout(report), []
 
         def node(state):
-            results.append(tools.scout_agent.invoke({'request': request}))
+            results.append(scout_tool(request))
             return {'messages': [AIMessage(content=json.dumps(results[0]))]}
 
         graph = StateGraph(MessagesState)
@@ -168,7 +170,7 @@ class ScoutToolReadsThePosition(unittest.TestCase):
     def test_held_the_model_is_told_one_line_and_the_search_runs_around_the_pin(self):
         location.hold(THREAD, PIN)
         result, scout, perform = self.run_tool(near_me())
-        self.assertEqual(scout.inputs, ['gyms near me\n\nDEVICE LOCATION: available'])
+        self.assertEqual(scout.inputs, ["Request: gyms near me\nThe person's own words: gyms near me\n\nDEVICE LOCATION: available"])
         for number in NUMBERS:
             self.assertNotIn(number, scout.inputs[0])
             self.assertNotIn(number, json.dumps(result))
@@ -178,14 +180,14 @@ class ScoutToolReadsThePosition(unittest.TestCase):
     def test_not_asked_the_input_is_the_request_and_the_answer_is_missing_location(self):
         report = Report(status='needs_input', business_type='gyms', missing=['location'])
         result, scout, perform = self.run_tool(report)
-        self.assertEqual(scout.inputs, ['gyms near me'])
+        self.assertEqual(scout.inputs, ["Request: gyms near me\nThe person's own words: gyms near me"])
         self.assertEqual((result['status'], result['missing'], result['question']), ('needs_input', ['location'], None))
         perform.assert_not_called()
 
     def test_not_available_the_scout_is_told_so_and_the_person_is_asked_in_words(self):
         location.mark_unavailable(THREAD)
         result, scout, perform = self.run_tool(near_me())  # even a model that insists on the position is overruled
-        self.assertEqual(scout.inputs, ['gyms near me\n\nDEVICE LOCATION: not available'])
+        self.assertEqual(scout.inputs, ["Request: gyms near me\nThe person's own words: gyms near me\n\nDEVICE LOCATION: not available"])
         self.assertEqual((result['status'], result['missing']), ('needs_input', ['area', 'city']))
         perform.assert_not_called()
 
@@ -193,7 +195,7 @@ class ScoutToolReadsThePosition(unittest.TestCase):
         location.hold('other-chat', PIN)
         self.addCleanup(location.forget, 'other-chat')
         result, scout, perform = self.run_tool(near_me())
-        self.assertEqual(scout.inputs, ['gyms near me'])
+        self.assertEqual(scout.inputs, ["Request: gyms near me\nThe person's own words: gyms near me"])
         self.assertEqual(result['missing'], ['location'])
         perform.assert_not_called()
 
@@ -301,7 +303,7 @@ class WholeConversation(unittest.TestCase):
         ready = next(e for e in events if e['type'] == 'tool_result' and e['name'] == 'scout_agent')['data']
         self.assertEqual((ready['status'], ready['search']['count'], ready['use_device_location']), ('ready', 20, True))
         self.assertEqual((ready['args']['lat'], ready['args']['lng']), (None, None))
-        self.assertEqual(self.scout.inputs[-1], 'gyms near me. Position received.\n\nDEVICE LOCATION: available')
+        self.assertEqual(self.scout.inputs[-1], "Request: gyms near me. Position received.\nThe person's own words: gyms near me\n\nDEVICE LOCATION: available")
         self.assertEqual(events[-1], {'type': 'done', 'waiting': False})
         self.assert_no_numbers(json.dumps(events), self.saved_memory(), *self.scout.inputs)
         self.assertEqual(location.state(self.thread), NOT_ASKED)  # the request is over: the position is gone
@@ -313,7 +315,7 @@ class WholeConversation(unittest.TestCase):
         events = self.events('', position_error='denied')
         results = [e['data'] for e in events if e['type'] == 'tool_result']
         self.assertEqual(results[0], 'Position not available: the person blocked location access.')
-        self.assertEqual(self.scout.inputs[-1], 'gyms near me. Position not available.\n\nDEVICE LOCATION: not available')
+        self.assertEqual(self.scout.inputs[-1], "Request: gyms near me. Position not available.\nThe person's own words: gyms near me\n\nDEVICE LOCATION: not available")
         self.assertEqual([e for e in events if e['type'] == 'interrupt'], [{'type': 'interrupt', 'question': 'Which area and city?'}])
         self.assertEqual(events[-1], {'type': 'done', 'waiting': True})
         self.assertEqual(coordinator.pending_kind(self.thread), 'question')
@@ -332,7 +334,7 @@ class WholeConversation(unittest.TestCase):
     def test_a_position_sent_when_nothing_was_asked_is_not_held(self):
         self.start(call('scout_agent', request='gyms near me'), call('ask_browser'))
         events = self.events('gyms near me', position=location.clean(SHARED))
-        self.assertEqual(self.scout.inputs, ['gyms near me'])  # no DEVICE LOCATION line: the app never asked for it
+        self.assertEqual(self.scout.inputs, ["Request: gyms near me\nThe person's own words: gyms near me"])  # no DEVICE LOCATION line: the app never asked for it
         self.assertEqual(events[-1], {'type': 'done', 'waiting': True})
         self.assert_no_numbers(json.dumps(events))
 
@@ -340,7 +342,7 @@ class WholeConversation(unittest.TestCase):
         self.start(call('scout_agent', request='gyms in Koramangala Bangalore'), AIMessage(content='Found 20 gyms in Koramangala, Bangalore.'))
         events = self.events('gyms in Koramangala Bangalore')
         self.assertNotIn('browser', self.types(events))
-        self.assertEqual(self.scout.inputs, ['gyms in Koramangala Bangalore'])
+        self.assertEqual(self.scout.inputs, ["Request: gyms in Koramangala Bangalore\nThe person's own words: gyms in Koramangala Bangalore"])
 
     def test_each_answer_is_a_turn_of_its_own_in_the_trace_names(self):
         self.first_turn()

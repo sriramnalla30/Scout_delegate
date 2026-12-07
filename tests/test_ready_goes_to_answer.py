@@ -23,7 +23,7 @@ from app import answer_agent, config, coordinator, observability, scout_agent, v
 from app.location import HELD, NOT_ASKED  # noqa: E402
 from app.scout_agent import GmapsArgs, Report, complete, finalize, rescue  # noqa: E402
 from test_empty_reply import Scripted, call  # noqa: E402
-from test_report_safety import ARGS, FIRST, LAT, LNG, FakeScout, geocoded, ran, rate_limited, searched  # noqa: E402
+from test_report_safety import ARGS, FIRST, LAT, LNG, FakeScout, geocoded, ran, rate_limited, scout_tool, searched  # noqa: E402
 
 QUESTION = 'Which of these gyms in Koramangala Bangalore have parking?'
 
@@ -112,7 +112,7 @@ class RescueKeepsIt(unittest.TestCase):
         with mock.patch.object(scout_agent, 'get_scout_agent', return_value=scout), \
                 mock.patch('app.tools.get_stream_writer', return_value=lambda event: None), self.assertLogs('scout.tools', 'WARNING'):
             from app import tools
-            result = tools.scout_agent.invoke({'request': 'gyms in Koramangala Bangalore that have parking'})
+            result = scout_tool('gyms in Koramangala Bangalore that have parking')
         self.assertEqual((result['status'], result['ask_about'], result['business_type']), ('ready', QUESTION, 'gyms'))
 
 

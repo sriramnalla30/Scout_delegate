@@ -241,7 +241,7 @@ class BackupKeyForAnotherModel(unittest.TestCase):
 
     def setUp(self):
         for patch in (mock.patch.multiple(llm.config, GROQ_API_KEY='first-key', GROQ_API_KEY_BACKUP='backup-key', LLM_MODEL='main/model'),
-                      mock.patch.object(llm, '_first_key_rests_until', 0.0)):
+                      mock.patch.object(llm, '_rests_until', {})):
             patch.start()
             self.addCleanup(patch.stop)
         self.used = []

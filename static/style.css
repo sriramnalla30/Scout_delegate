@@ -88,6 +88,17 @@ main{max-width:1180px;margin:0 auto;padding:36px 20px 30px;display:grid;grid-tem
 @keyframes rbglow-bad{50%{box-shadow:0 0 0 4px rgba(225,29,72,.1),0 0 18px 5px rgba(240,60,100,.8)}}
 @media(prefers-reduced-motion:reduce){.rbt{animation:none}}
 .msg.bot .bubble{background:transparent;padding:0;color:var(--ink);max-width:100%}
+/* A reply drawn by reply.js: paragraphs, a real list, bold words, and a place number as a small badge (never the marks for them) */
+.rich{white-space:normal}
+.rich p{margin:0}
+.rich :is(p,ul,ol) + :is(p,ul,ol){margin-top:.65em}
+.rich ul,.rich ol{margin:0;padding-left:1.3em}
+.rich li{padding-left:.15em}
+.rich li + li{margin-top:.3em}
+.rich li::marker{color:var(--brand)}
+.rich li.ranked{list-style:none;margin-left:-1.3em;padding-left:0}
+.rich strong{font-weight:600;color:var(--ink)}
+.rk{display:inline-block;min-width:1.9em;margin-right:.55em;padding:0 .45em;border-radius:7px;background:var(--mint);color:var(--brand-deep);font:600 .8em/1.75 var(--mono);text-align:center;vertical-align:.06em}
 .msg.ask .bubble{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--brand);border-radius:12px;padding:12px 16px;box-shadow:0 6px 20px -14px rgba(51,65,85,.4)}
 .tag{display:inline-block;font:500 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;color:var(--brand-deep);background:var(--mint);border-radius:5px;padding:2px 7px;margin-bottom:6px}
 .msg.err .bubble{background:#fff1f2;border:1px solid #fecdd3;color:var(--bad);border-radius:12px;padding:10px 14px;max-width:100%}
@@ -198,6 +209,9 @@ textarea::placeholder{color:var(--muted)}
   .dsearch,.authcard input{font-size:16px}
   .hrow .act{width:34px;height:34px;font-size:16px}
 }
+/* Tablet and laptop without the split view: the buttons and the name pill float over the chat, so what scrolls past the top fades out first
+   (the phone has its own bar above; the split view has the same fade in panel.css) */
+@media(min-width:641px){body:not(.split)::after{content:'';position:fixed;top:0;left:0;right:0;height:76px;z-index:15;pointer-events:none;background:linear-gradient(var(--bg) 62%,rgba(248,250,252,0))}}
 @media(max-width:680px){.newbtn{width:42px;padding:0;justify-content:center}.newbtn span{display:none}}
 @media(max-width:560px){.navitem{display:none}.sep{display:none}.bubble{max-width:92%}.kv{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

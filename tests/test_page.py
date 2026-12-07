@@ -272,21 +272,33 @@ class ShowInTheList(Node):
 
 
 class ReplyText(Node):
-    def shown(self, text):
+    def shown(self, text, with_reply=False):
         code = ('const made = []; const el = (tag, words, cls) => { const e = { textContent: words || "", append() {} }; made.push(e); return e; };'
                 'const started = () => {}, head = () => ({}), replyHead = () => {}, askHead = () => {}, scrollDown = () => {};'
-                'const $ = () => ({ append() {} }); let live = false, lastReply; const REDUCED = false;' + function('app.js', 'addBot'))
+                'const $ = () => ({ append() {} }); let live = false, lastReply; const REDUCED = false;'
+                + (with_reply and 'const Reply = { render: (target, words) => { target.textContent = "[reply.js] " + words; } };' or '') + function('app.js', 'addBot'))
         return self.node(code, f'await addBot({json.dumps(text)}); return made[1].textContent;')  # [0] is the message, [1] its bubble
 
     def test_the_models_unbreakable_spaces_and_hyphens_do_not_split_words(self):
         # the model joins words with them, so a long list became one run that the narrow chat of the split view cut mid-word
         self.assertEqual(self.shown('Asian\u202frestaurant,\u00a0Pan\u2011Asian food\nclosed'), 'Asian restaurant, Pan-Asian food\nclosed')
 
+    def test_other_odd_spaces_and_invisible_marks_do_not_reach_the_screen(self):
+        # a thin space, a figure space, a soft hyphen and zero-width marks show as boxes or gaps in some fonts
+        self.assertEqual(self.shown('Gold\u2009Gym\u2007Vijayawada\u00adx\u200bpha\ufeffrmacy'), 'Gold Gym Vijayawadaxpharmacy')
+
+    def test_the_reply_goes_through_reply_js_which_draws_lists_and_bold_words(self):
+        self.assertEqual(self.shown('- a\n- b', with_reply=True), '[reply.js] - a\n- b')
+
+    def test_the_reply_still_shows_when_reply_js_did_not_load(self):
+        self.assertEqual(self.shown('- a\n- b', with_reply=False), '- a\n- b')
+
 
 SENDING = '''
 const log = []; let busy = false, locked = false, threadId = 'thread123';
-const cancelLocating = () => {}, record = () => {}, renderHistory = () => {}, addUser = () => {}, autosize = () => {},
+const cancelLocating = () => {}, record = () => {}, save = () => {}, renderHistory = () => {}, addUser = () => {}, autosize = () => {},
   setBusy = () => {}, showTyping = () => {}, typedStep = () => {};
+let current = { id: 'thread123' };
 const box = { value: 'hello' }; const $ = () => box;
 class CustomEvent { constructor(type) { this.type = type; } }
 const document = { dispatchEvent: e => log.push([e.type, box.value]) };
@@ -310,8 +322,9 @@ class Sending(Node):
         code = ('const sent = []; ' + places
                 + 'const api = async (path, options) => { sent.push([path, JSON.parse(options.body)]); throw Error("stop here"); };'
                 'const onEvent = () => {}, save = () => {}, renderHistory = () => {}, setBusy = () => {}; let draining = null;'
+                'const working = new Map(); let signIns = 0, threadId = "t";'
                 + function('app.js', 'stream'))
-        return self.node(code, 'await stream({thread_id: "t", location_error: "denied"}); return sent;')
+        return self.node(code, 'await stream({thread_id: "t", location_error: "denied"}, {id: "t"}); return sent;')
 
     def test_every_post_carries_what_is_on_screen(self):
         out = self.posted('const Places = { screen: () => ({ sa: ["p2", "p1"] }) };')

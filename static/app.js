@@ -20,18 +20,33 @@ let live = false, queue = [], draining = null;
 // The server stores them as files in its data folder; `chats` holds only the summaries for the sidebar.
 const MAX_LOG = 300;
 let chats = [], current = null;
+// Several chats can be at work at once (a new one can be started while another is still answering), so everything that belongs
+// to a reply is tied to its own chat, never to whatever is on the screen when it arrives.
+const working = new Map();  // chat id -> the chat, from the moment something is sent until its reply has ended
+const saves = new Map();  // chat id -> its last save on the way, so that saves arrive in order
+let signIns = 0, shown = 0;  // these go up when the signed-in account changes, and when the screen is given to another chat
 async function loadChats() { try { const r = await api('/api/chats'); const list = r.ok ? await r.json() : []; chats = Array.isArray(list) ? list : []; } catch (e) { chats = []; } renderHistory(); }
-function save() {
-  if (!current) return;
-  api('/api/chats/' + current.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: current.title, updated: current.updated, log: current.log }) }).catch(() => { /* offline: the chat stays on screen but is not saved */ });
+// Saves one chat, on the screen or not. Nothing is saved of a deleted chat, or under another account than the one it was made in.
+function save(chat) {
+  if (!chat) return Promise.resolve();
+  const who = signIns;
+  const next = (saves.get(chat.id) || Promise.resolve()).then(() => {
+    if (who !== signIns || chat.gone) return;
+    return api('/api/chats/' + chat.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: chat.title, updated: chat.updated, log: chat.log }) });
+  }).catch(() => { /* offline: the chat stays on screen but is not saved */ });
+  saves.set(chat.id, next);
+  return next;
 }
 function ago(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t).toLocaleDateString(); }
+function add(chat, entry) {
+  chat.log.push(entry); if (chat.log.length > MAX_LOG) chat.log.splice(0, chat.log.length - MAX_LOG);
+  chat.updated = Date.now();
+  const summary = chats.find(c => c.id === chat.id); if (summary) summary.updated = chat.updated;
+}
+// What the person types goes to the chat on the screen, which is started here when there is none yet.
 function record(entry, title) {
   if (!current) { current = { id: threadId, title: short(title || 'New chat', 48), updated: Date.now(), log: [] }; chats.unshift({ id: current.id, title: current.title, updated: current.updated }); }
-  current.log.push(entry); if (current.log.length > MAX_LOG) current.log.splice(0, current.log.length - MAX_LOG);
-  current.updated = Date.now();
-  const summary = chats.find(c => c.id === current.id); if (summary) summary.updated = current.updated;
+  add(current, entry);
   syncSession();
 }
 function bucket(t) {
@@ -67,7 +82,7 @@ function beginRename(row, c) {
 async function renameChat(id, title) {
   title = title.trim().slice(0, 80); if (!title) return;
   try {
-    const chat = current && current.id === id ? current : await (await api('/api/chats/' + id)).json();
+    const chat = working.get(id) || (current && current.id === id ? current : await (await api('/api/chats/' + id)).json());
     chat.title = title;
     const r = await api('/api/chats/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, updated: chat.updated, log: chat.log }) });
     if (!r.ok) return;
@@ -80,16 +95,28 @@ function setDrawer(open) {
   if (open) { $('#hist-search').value = ''; renderHistory(); (matchMedia('(hover:none)').matches ? $('#close-history') : $('#hist-search')).focus(); /* a phone would raise the keyboard over the list */ } else $('#open-history').focus();
 }
 async function removeChat(id) {
-  try { await api('/api/chats/' + id, { method: 'DELETE' }); } catch (e) { return; }
+  const atWork = working.get(id);
+  if (atWork) atWork.gone = true;  // whatever is still arriving for it is dropped, and it is not saved again
+  await saves.get(id);  // a save already on its way must land before the delete
+  try { await api('/api/chats/' + id, { method: 'DELETE' }); } catch (e) { if (atWork) atWork.gone = false; return; }
+  working.delete(id);
   chats = chats.filter(c => c.id !== id); if (id === threadId) reset(); else renderHistory();
 }
 async function openChat(id) {
-  if (busy) return;
-  let chat; try { const r = await api('/api/chats/' + id); if (!r.ok) throw Error(); chat = await r.json(); } catch (e) { return; }
-  clearScreen(); threadId = id; current = chat; started(); syncSession(); setDrawer(false);
+  const asked = ++shown;  // of two quick clicks only the last one is shown
+  let chat = working.get(id);  // a chat still at work is shown from memory: the server's copy is behind
+  if (!chat) {
+    await saves.get(id);
+    try { const r = await api('/api/chats/' + id); if (!r.ok) throw Error(); chat = await r.json(); } catch (e) { return; }
+    if (asked !== shown) return;
+  }
+  clearScreen(); const mine = shown; threadId = id; current = chat; started(); syncSession(); setDrawer(false);
   chat.log.forEach(e => { if (e.u !== undefined) { addUser(e.u); typedStep(e.u); } else handle(e.ev); });  // handle() sets `waiting`, so a saved answer is told from a new query as it was live
+  if (working.has(id)) { showTyping(); setBusy(true); renderHistory(); return; }  // the rest of the reply appears as it arrives
   thinkDone(); hideTyping(); if (typeof Panel !== 'undefined') Panel.finish();
-  try { const s = await (await api('/api/thread/' + id)).json(); locked = !s.exists; waiting = !!s.waiting; } catch (e) { locked = true; }
+  let state; try { state = await (await api('/api/thread/' + id)).json(); } catch (e) { state = { exists: false }; }
+  if (mine !== shown) return;
+  locked = !state.exists; waiting = !!state.waiting;
   setBusy(false); renderHistory();
 }
 
@@ -147,19 +174,18 @@ function foundHead(data) {
 }
 
 function addBot(text, kind) {
-  text = String(text).replace(/[\u00a0\u202f]/g, ' ').replace(/\u2011/g, '-');  // the model's unbreakable spaces and hyphens glue a list into one long "word" that is then cut anywhere
+  // the model's unbreakable spaces and hyphens glue a list into one long "word" that is then cut anywhere, and its invisible marks show as boxes in some fonts
+  text = String(text).replace(/[\u00a0\u2007\u2009\u200a\u202f\u205f\u3000]/g, ' ').replace(/\u2011/g, '-').replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '');
   started(); const m = el('div', undefined, 'msg bot' + (kind ? ' ' + kind : ''));
-  const b = el('div', undefined, 'bubble'), body = kind === 'ask' ? el('div') : b;
+  const b = el('div', undefined, 'bubble rich'), body = kind === 'ask' ? el('div', undefined, 'rich') : b;  // reply.js: a list, bold words and place numbers instead of the marks for them
   if (kind === 'ask') b.append(el('div', 'needs your input', 'tag'), body);
   m.append(head(kind === 'ask' ? askHead() : replyHead()), b); $('#thread').append(m);
   if (kind !== 'ask') lastReply = m;
   if (typeof Panel !== 'undefined') Panel.reply(m);  // the thinking line goes directly above the reply
   scrollDown();
-  if (!live || REDUCED) { body.textContent = text; return Promise.resolve(); }
-  return new Promise(done => { // type the reply out, like someone writing it
-    let i = 0; const step = Math.max(1, Math.ceil(text.length / 90));
-    const timer = setInterval(() => { i = Math.min(text.length, i + step); body.textContent = text.slice(0, i); scrollDown(); if (i >= text.length) { clearInterval(timer); done(); } }, 22);
-  });
+  if (typeof Reply === 'undefined') { body.textContent = text; return Promise.resolve(); }  // reply.js did not load: the words still show
+  if (!live || REDUCED) { Reply.render(body, text); return Promise.resolve(); }
+  return Reply.type(body, text, { step: Math.max(1, Math.ceil(text.length / 90)), ms: 22, tick: scrollDown });  // write the reply out, like someone typing
 }
 function showTyping() { hideTyping(); typingEl = el('div', undefined, 'msg bot pending'); const t = el('div', undefined, 'bubble'); const dots = el('span', undefined, 'typing'); dots.append(el('i'), el('i'), el('i')); t.append(dots); typingEl.append(head(HEAD.working), t); $('#thread').append(typingEl); scrollDown(); }
 function hideTyping() { if (typingEl) { typingEl.remove(); typingEl = null; } }
@@ -265,6 +291,7 @@ function explainScout(data) {
 }
 function explainAnswer(data) {
   if (data.status === 'gone') return ['The saved results are no longer there', undefined, 'bad'];
+  if (data.status === 'needs_search') return ['answer_agent needs one more search, so I\'ll ask scout_agent', data.search_again];
   if (data.status !== 'answered') return ['answer_agent could not answer', undefined, 'bad'];
   const read = (data.searches || []).map(s => `${s.query} (${s.count} place${s.count === 1 ? '' : 's'})`).join('; ');
   return read ? ['answer_agent read the saved results', read] : ['answer_agent answered from this chat'];
@@ -332,54 +359,70 @@ function setBusy(on) {
   if (!on && !locked && !matchMedia('(hover:none)').matches) $('#input').focus(); // on a phone this would raise the keyboard over the answer
 }
 
-// Events are saved at once but shown through a queue, one step at a time.
-function onEvent(ev) { record({ ev }); queue.push(ev); if (!draining) draining = drain(); }
+// An event belongs to the chat that asked for it: it is recorded there, and drawn only while that chat is on the screen.
+function onEvent(ev, chat) {
+  if (chat.gone) return;
+  add(chat, { ev });
+  if (chat.id !== threadId) return;
+  queue.push(ev); if (!draining) draining = drain();
+}
+// Events are shown through a queue, one step at a time. When the screen is given to another chat it gets a new queue, and the
+// steps still waiting in the old one are not drawn (they are in their chat, and show when it is opened again).
 async function drain() {
-  live = true;
-  while (queue.length) {
-    const ev = queue.shift();
+  const mine = queue; live = true;
+  while (mine === queue && mine.length) {
+    const ev = mine.shift();
     if (!['done', 'error', 'interrupt', 'message', 'view'].includes(ev.type)) showTyping();  // a box simply appears under its answer
     await sleep(REDUCED ? 0 : (ev.type === 'interrupt' || ev.type === 'message') ? 700 : 350);  // a beat of "thinking" before each step
+    if (mine !== queue) return;
     hideTyping(); await handle(ev);
     await sleep(REDUCED ? 0 : PAUSE[ev.type] || 0);
   }
-  live = false; draining = null;
+  if (mine === queue) { live = false; draining = null; }
 }
 
 async function send(text) {
   if (busy || locked || !text.trim()) return;
   document.dispatchEvent(new CustomEvent('scout:sent'));  // accepted: the typing car (car.js) drives to the Send button
   cancelLocating('You typed an answer instead.');
-  record({ u: text }, text); renderHistory();
+  record({ u: text }, text); save(current); renderHistory();  // saved at once: it is there even if the person leaves before the reply
   addUser(text); $('#input').value = ''; autosize(); setBusy(true); showTyping();
   typedStep(text);
-  await stream({ thread_id: threadId, message: text });
+  await stream({ thread_id: threadId, message: text }, current);
 }
 
 // The answer to "where are you?": the position (or the reason there is none) travels next to the chat, never inside a message.
-// It is not shown in the chat and not saved with it.
-async function answerBrowser(fields) {
-  while (busy) await sleep(60);  // the stream that asked is still finishing
-  if (locked) return;
-  setBusy(true); showTyping(); if (typeof Panel !== 'undefined') Panel.resume();
-  await stream({ thread_id: threadId, ...fields });
+// It is not shown in the chat and not saved with it. It goes to the chat that asked, even if another one is on the screen by now.
+async function answerBrowser(fields, asker) {
+  const who = signIns;
+  while (working.has(asker.id)) await sleep(60);  // the stream that asked is still finishing
+  if (who !== signIns || asker.gone) return;
+  const chat = current && current.id === asker.id ? current : asker;
+  if (chat.id === threadId) { if (locked) return; setBusy(true); showTyping(); if (typeof Panel !== 'undefined') Panel.resume(); }
+  await stream({ thread_id: chat.id, ...fields }, chat);
 }
 
-async function stream(body) {
+async function stream(body, chat) {
+  const who = signIns;
+  working.set(chat.id, chat);
   try {
-    const screen = typeof Places !== 'undefined' ? Places.screen() : undefined;  // the places as numbered on this page, for the answer agent
+    const screen = body.thread_id === threadId && typeof Places !== 'undefined' ? Places.screen() : undefined;  // the places as numbered on this page, for the answer agent
     const resp = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(screen ? { ...body, screen } : body) });
     if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw Error(e.error || 'The server rejected the message.'); }
     const reader = resp.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
       const { value, done } = await reader.read(); if (done) break;
       buf += dec.decode(value, { stream: true }); const parts = buf.split('\n\n'); buf = parts.pop();
-      parts.forEach(p => { const line = p.split('\n').find(l => l.startsWith('data: ')); if (line) { try { onEvent(JSON.parse(line.slice(6))); } catch (e) { /* ignore a malformed event */ } } });
+      parts.forEach(p => { const line = p.split('\n').find(l => l.startsWith('data: ')); if (line) { try { onEvent(JSON.parse(line.slice(6)), chat); } catch (e) { /* ignore a malformed event */ } } });
     }
-  } catch (e) { onEvent({ type: 'error', message: e.message || 'Could not reach the server.' }); onEvent({ type: 'done', waiting: false }); }
-  while (draining) await draining;  // let the last steps finish appearing before the box unlocks
+  } catch (e) { onEvent({ type: 'error', message: e.message || 'Could not reach the server.' }, chat); onEvent({ type: 'done', waiting: false }, chat); }
+  while (chat.id === threadId && draining) await draining;  // let the last steps finish appearing before the box unlocks
+  if (who !== signIns || chat.gone) return;  // signed out meanwhile, or the chat was deleted
+  working.delete(chat.id);
+  save(chat); renderHistory();
+  if (chat.id !== threadId) return;  // another chat has the screen: nothing on it changes
   if (typeof Panel !== 'undefined') Panel.finish();  // also when the stream broke off before its last event
-  save(); renderHistory(); setBusy(false);
+  setBusy(false);
 }
 
 // ---- Asking the device (the coordinator's ask_browser)
@@ -401,6 +444,7 @@ function askBrowser() {
   cancelLocating();
   if (!live) { addNote('I asked your device for your location.'); return Promise.resolve(); }  // a saved chat is shown again: nothing is asked
   started();
+  const asker = current;  // the chat the answer belongs to
   const m = el('div', undefined, 'msg bot ask'), b = el('div', undefined, 'bubble');
   const line = el('div', 'Asking your device where you are. Please tap Allow in the popup.'), note = el('div', 'Used for this search only. It is not saved.', 'loc-note');
   const actions = el('div', undefined, 'loc-actions'), button = el('button', '📍 Use my location', 'chip loc-btn'); button.type = 'button'; button.hidden = true;
@@ -408,7 +452,7 @@ function askBrowser() {
   const heading = head(HEAD.device); m.append(heading, b); $('#thread').append(m); scrollDown();
   let finished = false, tries = 0, timer = null;
   const close = (text, label) => { finished = true; clearTimeout(timer); line.textContent = text; if (label) { tag.textContent = label; if (DEVICE_HEAD[label]) setHead(heading, DEVICE_HEAD[label]); } button.hidden = true; note.hidden = true; locating = null; setBusy(busy); };
-  const done = (text, fields, label) => { if (finished) return; close(text, label); answerBrowser(fields); };
+  const done = (text, fields, label) => { if (finished) return; close(text, label); answerBrowser(fields, asker); };
   const showButton = why => { if (finished) return; button.hidden = false; button.disabled = false; line.textContent = why; scrollDown(); };
   const attempt = async () => {
     const mine = ++tries; button.disabled = true; clearTimeout(timer);
@@ -429,8 +473,8 @@ function askBrowser() {
 
 function autosize() { const t = $('#input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; }
 function clearScreen() {
-  cancelLocating(); askingStep = null; waitingStep = null; turnWork = ''; askMissing = []; lastType = '';
-  waiting = false; busy = false; locked = false; queue.length = 0; hideTyping();
+  shown++; cancelLocating(); askingStep = null; waitingStep = null; turnWork = ''; askMissing = []; lastType = '';
+  waiting = false; busy = false; locked = false; queue = []; live = false; draining = null; hideTyping();
   lastReply = null; if (typeof Panel !== 'undefined') Panel.reset();
   $('#thread').replaceChildren();
   $('.chatcol').classList.remove('started'); $('.tracecol').classList.remove('thinking'); thinkReset();
@@ -465,11 +509,13 @@ function renderProfile(person) {
   $('#pm-since').textContent = new Date((person.created || 0) * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 function setProfileMenu(open) { $('#profile-menu').hidden = !open; $('#profile-btn').setAttribute('aria-expanded', String(open)); }
+// Another account, or none: replies still arriving belong to the one before, so nothing of them is shown or saved.
+function leaveChats() { signIns++; working.forEach(chat => { chat.gone = true; }); working.clear(); saves.clear(); }
 function signedIn(person) { // a fresh screen for this account, so nothing from a previous account can show
-  renderProfile(person); setProfileMenu(false); setDrawer(false); chats = []; current = null; threadId = newId();
+  leaveChats(); renderProfile(person); setProfileMenu(false); setDrawer(false); chats = []; current = null; threadId = newId();
   clearScreen(); syncSession(); setBusy(false); loadChats(); window.scrollTo({ top: 0 });
 }
-function signedOut() { chats = []; current = null; threadId = newId(); clearScreen(); syncSession(); setDrawer(false); setProfileMenu(false); $('#hist').replaceChildren(); }
+function signedOut() { leaveChats(); chats = []; current = null; threadId = newId(); clearScreen(); syncSession(); setDrawer(false); setProfileMenu(false); $('#hist').replaceChildren(); }
 $('#profile-btn').addEventListener('click', () => setProfileMenu($('#profile-menu').hidden));
 $('#logout').addEventListener('click', () => Auth.logout());
 document.addEventListener('click', e => { if (!$('#profile-menu').hidden && !$('#profile').contains(e.target)) setProfileMenu(false); });

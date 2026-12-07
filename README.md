@@ -66,6 +66,7 @@ With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set (see `.env.example`), e
 | `static/places.js`, `static/places.css` | The results view: summary, picks, sort and filters, one card per place, CSV and JSON download. It also says which places are on screen, in numbered order. |
 | `static/panel.js`, `static/panel.css` | The split view (lists on the right), the full-screen list on a phone, and the thinking line. |
 | `static/boxes.js`, `static/boxes.css` | The box under an answer, drawn from the stored search with fixed templates. |
+| `static/reply.js` | How a reply is shown: a list, bold words and place numbers instead of the markdown marks for them, and the typing effect. |
 | `static/car.js`, `static/car.css` | The typing car above the message box and its on/off button. |
 | `static/config.js` | Where the API is (empty = the same site). Written at build time when the page is hosted elsewhere. |
 | `Dockerfile`, `render.yaml`, `netlify.toml`, `scripts/write-config.mjs` | Deployment: the API on Render, the page on Netlify. See `docs/DEPLOYMENT.md`. |
