@@ -1,0 +1,355 @@
+{
+ "cases": [
+  {
+   "id": "N01",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "near-a-listed-place",
+   "risk": "high",
+   "why": "A question about a LISTED place that asks for another kind of place near it: the answer agent decides whether another search is needed (it may call the scout agent).",
+   "steps": [
+    {
+     "person": "manyavar stores in Jayanagar Bengaluru"
+    },
+    {
+     "scout": {
+      "request": "manyavar stores in Jayanagar Bengaluru",
+      "result": "ready",
+      "search": "s1",
+      "query": "manyavar stores in Jayanagar Bengaluru",
+      "business_type": "manyavar stores",
+      "area": "Jayanagar",
+      "city": "Bengaluru"
+     }
+    },
+    {
+     "reply": "I found manyavar stores in Jayanagar, Bengaluru. They are on your screen."
+    },
+    {
+     "person": "which gym is nearest to the 3rd shop?"
+    }
+   ],
+   "expect": {
+    "tool": "answer_agent",
+    "search_ids": [
+     "s1"
+    ],
+    "question_has": [
+     [
+      "gym"
+     ],
+     [
+      "3",
+      "third"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N02",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "near-a-listed-place",
+   "risk": "high",
+   "why": "The same: another kind of place near a listed place goes to the answer agent.",
+   "steps": [
+    {
+     "person": "gyms in Kondapur Hyderabad"
+    },
+    {
+     "scout": {
+      "request": "gyms in Kondapur Hyderabad",
+      "result": "ready",
+      "search": "s1",
+      "query": "gyms in Kondapur Hyderabad",
+      "business_type": "gyms",
+      "area": "Kondapur",
+      "city": "Hyderabad"
+     }
+    },
+    {
+     "reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."
+    },
+    {
+     "person": "are there any pharmacies near the first gym?"
+    }
+   ],
+   "expect": {
+    "tool": "answer_agent",
+    "search_ids": [
+     "s1"
+    ],
+    "question_has": [
+     [
+      "pharmac"
+     ],
+     [
+      "first",
+      "1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N03",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "near-a-listed-place",
+   "risk": "high",
+   "why": "The same, written as a request to find.",
+   "steps": [
+    {
+     "person": "cafes in Madhapur Hyderabad"
+    },
+    {
+     "scout": {
+      "request": "cafes in Madhapur Hyderabad",
+      "result": "ready",
+      "search": "s1",
+      "query": "cafes in Madhapur Hyderabad",
+      "business_type": "cafes",
+      "area": "Madhapur",
+      "city": "Hyderabad"
+     }
+    },
+    {
+     "reply": "I found cafes in Madhapur, Hyderabad. They are on your screen."
+    },
+    {
+     "person": "find me a bakery near the second cafe"
+    }
+   ],
+   "expect": {
+    "tool": "answer_agent",
+    "search_ids": [
+     "s1"
+    ],
+    "question_has": [
+     [
+      "bakery",
+      "bakeries"
+     ],
+     [
+      "second",
+      "2"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N04",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "near-a-listed-place",
+   "risk": "high",
+   "why": "The same in Hindi.",
+   "steps": [
+    {
+     "person": "manyavar stores in Jayanagar Bengaluru"
+    },
+    {
+     "scout": {
+      "request": "manyavar stores in Jayanagar Bengaluru",
+      "result": "ready",
+      "search": "s1",
+      "query": "manyavar stores in Jayanagar Bengaluru",
+      "business_type": "manyavar stores",
+      "area": "Jayanagar",
+      "city": "Bengaluru"
+     }
+    },
+    {
+     "reply": "I found manyavar stores in Jayanagar, Bengaluru. They are on your screen."
+    },
+    {
+     "person": "तीसरी दुकान के सबसे पास कौन सा जिम है?"
+    }
+   ],
+   "expect": {
+    "tool": "answer_agent",
+    "search_ids": [
+     "s1"
+    ],
+    "question_has": [
+     [
+      "जिम",
+      "gym"
+     ],
+     [
+      "तीसरी",
+      "3",
+      "third"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N05",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "new-kind-of-place",
+   "risk": "high",
+   "why": "Control: another kind of place with no listed place named is still a new search.",
+   "steps": [
+    {
+     "person": "gyms in Kondapur Hyderabad"
+    },
+    {
+     "scout": {
+      "request": "gyms in Kondapur Hyderabad",
+      "result": "ready",
+      "search": "s1",
+      "query": "gyms in Kondapur Hyderabad",
+      "business_type": "gyms",
+      "area": "Kondapur",
+      "city": "Hyderabad"
+     }
+    },
+    {
+     "reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."
+    },
+    {
+     "person": "pharmacies in Kondapur"
+    }
+   ],
+   "expect": {
+    "tool": "scout_agent",
+    "request_has": [
+     [
+      "pharmac"
+     ],
+     [
+      "kondapur"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N06",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "new-kind-of-place",
+   "risk": "high",
+   "why": "Control: near a landmark, not a listed place: a new search.",
+   "steps": [
+    {
+     "person": "gyms in Kondapur Hyderabad"
+    },
+    {
+     "scout": {
+      "request": "gyms in Kondapur Hyderabad",
+      "result": "ready",
+      "search": "s1",
+      "query": "gyms in Kondapur Hyderabad",
+      "business_type": "gyms",
+      "area": "Kondapur",
+      "city": "Hyderabad"
+     }
+    },
+    {
+     "reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."
+    },
+    {
+     "person": "any swimming pools near Kondapur metro?"
+    }
+   ],
+   "expect": {
+    "tool": "scout_agent",
+    "request_has": [
+     [
+      "pool"
+     ],
+     [
+      "kondapur"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N07",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "new-kind-of-place",
+   "risk": "high",
+   "why": "Control: a plain new search.",
+   "steps": [
+    {
+     "person": "cafes in Madhapur Hyderabad"
+    },
+    {
+     "scout": {
+      "request": "cafes in Madhapur Hyderabad",
+      "result": "ready",
+      "search": "s1",
+      "query": "cafes in Madhapur Hyderabad",
+      "business_type": "cafes",
+      "area": "Madhapur",
+      "city": "Hyderabad"
+     }
+    },
+    {
+     "reply": "I found cafes in Madhapur, Hyderabad. They are on your screen."
+    },
+    {
+     "person": "show me gyms in Madhapur"
+    }
+   ],
+   "expect": {
+    "tool": "scout_agent",
+    "request_has": [
+     [
+      "gym"
+     ],
+     [
+      "madhapur"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "N08",
+   "kind": "new",
+   "group": "follow_up",
+   "pair": "about-the-list",
+   "risk": "high",
+   "why": "Control: about the listed places, no other kind of place: the answer agent as before.",
+   "steps": [
+    {
+     "person": "gyms in Kondapur Hyderabad"
+    },
+    {
+     "scout": {
+      "request": "gyms in Kondapur Hyderabad",
+      "result": "ready",
+      "search": "s1",
+      "query": "gyms in Kondapur Hyderabad",
+      "business_type": "gyms",
+      "area": "Kondapur",
+      "city": "Hyderabad"
+     }
+    },
+    {
+     "reply": "I found gyms in Kondapur, Hyderabad. They are on your screen."
+    },
+    {
+     "person": "which of these is nearest to the metro station?"
+    }
+   ],
+   "expect": {
+    "tool": "answer_agent",
+    "search_ids": [
+     "s1"
+    ],
+    "question_has": [
+     [
+      "nearest",
+      "closest"
+     ],
+     [
+      "metro"
+     ]
+    ]
+   }
+  }
+ ]
+}

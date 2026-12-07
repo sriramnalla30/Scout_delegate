@@ -19,19 +19,21 @@ def _chat(name: str | None, key: str, retries: int, model: str | None = None, ti
                     reasoning_effort=config.LLM_REASONING_EFFORT, max_retries=retries, timeout=timeout, name=name)
 
 
-def get_llm(name: str | None = None, model: str | None = None, retries: int | None = None, timeout: float = 60) -> ChatGroq:
+def get_llm(name: str | None = None, model: str | None = None, retries: int | None = None, timeout: float = 60, key: str | None = None) -> ChatGroq:
     """`name` is what the model call is called in Langfuse, so each agent's calls can be told apart.
     With a backup key the first key is not waited on: a refused call goes straight to the backup (BackupKey).
-    `model` is LLM_MODEL unless given; `retries` and `timeout` are for a call nobody should be kept waiting for."""
-    if not config.GROQ_API_KEY:
+    `model` is LLM_MODEL unless given; `retries` and `timeout` are for a call nobody should be kept waiting for.
+    `key` is the agent's own Groq key; left out, it is GROQ_API_KEY."""
+    key = key or config.GROQ_API_KEY
+    if not key:
         raise RuntimeError('GROQ_API_KEY is not set. Add it to .env (see .env.example).')
     if retries is None:
         retries = 0 if config.GROQ_API_KEY_BACKUP else 2
-    return _chat(name, config.GROQ_API_KEY, retries, model, timeout)
+    return _chat(name, key, retries, model, timeout)
 
 
 REST_SECONDS, LONGEST_REST = 60.0, 3600.0
-_first_key_rests_until = 0.0  # shared by all agents: they use the same key, so they share its limit
+_rests_until: dict[str, float] = {}  # a refused key -> when it is tried again; agents on the same key share its limit, so they share its rest
 
 
 def _rest_seconds(error: RateLimitError) -> float:
@@ -45,7 +47,8 @@ def _rest_seconds(error: RateLimitError) -> float:
 class BackupKey(AgentMiddleware):
     """When Groq refuses a call because the first key's free limit is used up (429), the same call is made again with
     GROQ_API_KEY_BACKUP, so the person sees no error. The first key then rests for as long as Groq says, and calls go straight
-    to the backup; if the backup is refused in that time, the first key is tried anyway. An unreachable server also moves the call
+    to the backup; if the backup is refused in that time, the first key is tried anyway. Each key rests on its own: the Coordinator's
+    own key (GROQ_API_KEY_COORDINATOR) being used up does not move the Scout, whose key is a different one, to the backup. An unreachable server also moves the call
     to the backup, because the first key is no longer retried by the client. It must be the last middleware (closest to the model),
     so it changes the key of the request the other middleware settled on. Groq counts each model's limit on its own, so only
     LLM_MODEL, the model the main agents share, makes the first key rest or waits out that rest; another model asks the first key
@@ -56,17 +59,17 @@ class BackupKey(AgentMiddleware):
         self.retries = retries
 
     def wrap_model_call(self, request, handler):
-        global _first_key_rests_until
         if not config.GROQ_API_KEY_BACKUP or not isinstance(request.model, ChatGroq):
             return handler(request)
         main = request.model.model_name == config.LLM_MODEL
+        first = request.model.groq_api_key.get_secret_value()
 
         def on_backup():
             model = _chat(request.model.name, config.GROQ_API_KEY_BACKUP, self.retries, request.model.model_name,
                           request.model.request_timeout)
             return handler(request.override(model=model.model_copy(update={'reasoning_effort': request.model.reasoning_effort})))
 
-        if main and time.monotonic() < _first_key_rests_until:
+        if main and time.monotonic() < _rests_until.get(first, 0.0):
             try:
                 return on_backup()
             except (RateLimitError, InternalServerError, APIConnectionError):
@@ -76,10 +79,10 @@ class BackupKey(AgentMiddleware):
         except RateLimitError as error:
             if main:
                 rest = _rest_seconds(error)
-                _first_key_rests_until = time.monotonic() + rest
-                log.warning('the first Groq key reached its limit: using the backup key for %.0f seconds', rest)
+                _rests_until[first] = time.monotonic() + rest
+                log.warning('the first Groq key reached its limit on a call of %s: using the backup key for %.0f seconds', request.model.name, rest)
             else:
-                log.warning('the first Groq key reached the limit of %s: using the backup key', request.model.model_name)
+                log.warning('the first Groq key reached the limit of %s on a call of %s: using the backup key', request.model.model_name, request.model.name)
         except (InternalServerError, APIConnectionError) as error:
             log.warning('the model call failed (%s): trying the backup key', type(error).__name__)
         return on_backup()

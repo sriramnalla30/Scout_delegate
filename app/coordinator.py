@@ -28,7 +28,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from app import config, location, observability, visual_agent
-from app.answer_agent import RELAY_STEP, relay_answer
+from app.answer_agent import RELAY_STEP, can_search_again, relay_answer
 from app.llm import backup_key, get_llm, retry_empty_reply, retry_middleware
 from app.prompts import load_prompt
 from app.tools import answer_agent, ask_browser, ask_user, scout_agent
@@ -85,6 +85,32 @@ class ReadyGoesToAnswer(AgentMiddleware):
         return ModelResponse(result=[AIMessage(content='', tool_calls=[call])])
 
 
+class AnswerNeedsSearch(AgentMiddleware):
+    """The mirror of ReadyGoesToAnswer. When the answer agent says its saved results cannot answer and another search could (status
+    needs_search), the code hands the search it asked for to the scout agent, as a normal scout_agent call: the new search is saved in
+    this chat and shown like any other. The report that comes back goes to the answer agent as usual (ReadyGoesToAnswer, when the scout
+    agent writes a question in ask_about). The coordinator's model is not asked at this step. The answer agent may ask only once in a
+    turn (answer_agent.can_search_again), so the two agents cannot loop."""
+
+    def wrap_model_call(self, request, handler):
+        wanted = _search_wanted(request.messages)
+        if wanted is None:
+            return handler(request)
+        call = {'name': 'scout_agent', 'args': {'request': wanted}, 'id': f'call_again_{uuid.uuid4().hex[:12]}', 'type': 'tool_call'}
+        return ModelResponse(result=[AIMessage(content='', tool_calls=[call])])
+
+
+def _search_wanted(messages) -> str | None:
+    """The search the answer agent asked the scout agent for, when the last message is that request; else None."""
+    if not messages or messages[-1].type != 'tool' or messages[-1].name != 'answer_agent':
+        return None
+    result = _json_or_text(messages[-1].content)
+    wanted = result.get('search_again') if isinstance(result, dict) and result.get('status') == 'needs_search' else None
+    if not (isinstance(wanted, str) and wanted.strip()) or not can_search_again(messages[:-1]):  # a second request in one turn is never run
+        return None
+    return wanted.strip()
+
+
 def _left_to_answer(messages) -> tuple[str, str] | None:
     """(question, search id) when the last message is a ready scout report with a question left to answer, else None."""
     if not messages or messages[-1].type != 'tool' or messages[-1].name != 'scout_agent':
@@ -101,9 +127,9 @@ def _left_to_answer(messages) -> tuple[str, str] | None:
 
 @lru_cache
 def get_coordinator():
-    return create_agent(get_llm('Coordinator: model call'), tools=[ask_user, ask_browser, scout_agent, answer_agent],
+    return create_agent(get_llm('Coordinator: model call', key=config.GROQ_API_KEY_COORDINATOR or None), tools=[ask_user, ask_browser, scout_agent, answer_agent],
                         system_prompt=load_prompt('coordinator'), checkpointer=get_checkpointer(),
-                        middleware=[retry_middleware(), AnswerGoesToScout(), ReadyGoesToAnswer(), retry_empty_reply(), relay_answer(),
+                        middleware=[retry_middleware(), AnswerGoesToScout(), ReadyGoesToAnswer(), AnswerNeedsSearch(), retry_empty_reply(), relay_answer(),
                                     backup_key()],
                         name='Coordinator')
 
@@ -121,6 +147,14 @@ def _text(content) -> str:
     if isinstance(content, str):
         return content
     return ''.join(b.get('text', '') for b in content if isinstance(b, dict))
+
+
+def found_searches(result) -> list[str]:
+    """The ids of the searches a scout report brought back: the one it shows, then every other one it saved, each once."""
+    if not isinstance(result, dict):
+        return []
+    ids = [(result.get('search') or {}).get('id')] + [s.get('id') for s in result.get('saved') or [] if isinstance(s, dict)]
+    return [i for i in dict.fromkeys(ids) if i]
 
 
 def _json_or_text(content):
@@ -218,6 +252,9 @@ def stream_events(thread_id: str, text: str, position: dict | None = None, posit
     try:
         for mode, chunk in graph.stream(payload, run_config, stream_mode=['updates', 'custom']):
             if mode == 'custom':
+                if chunk.get('agent') == 'scout' and chunk.get('kind') == 'result':
+                    for search_id in found_searches(chunk.get('data')):
+                        trace.search_data(search_id)  # every place found, for the evals (the tool's own trace keeps only three)
                 yield {'type': 'sub', **chunk}
                 continue
             if '__interrupt__' in chunk:

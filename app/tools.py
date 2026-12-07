@@ -176,7 +176,8 @@ def answer_agent(question: str, runtime: ToolRuntime, search_ids: list[str] | No
     """Hand the answer agent a question about places already found in this chat, or about this chat. It reads the saved search
     results itself and its reply goes straight to the person. question: the person's question in one sentence that stands on its own.
     search_ids: the search.id of each search it is about; leave it out for the newest one."""
-    from app.answer_agent import answer  # imported here, like the scout agent, to avoid a circular import
+    from app.answer_agent import answer, can_search_again  # imported here, like the scout agent, to avoid a circular import
 
     # what the person's page shows comes with this request (coordinator.stream_events), never from the model
-    return answer(question, runtime.state['messages'], search_ids, screen=(runtime.config.get('configurable') or {}).get('screen'))
+    messages = runtime.state['messages']
+    return answer(question, messages, search_ids, screen=(runtime.config.get('configurable') or {}).get('screen'), can_search=can_search_again(messages))

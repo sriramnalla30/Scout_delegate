@@ -19,6 +19,9 @@ DATA_DIR = Path(_get('SCOUT_DATA_DIR') or ROOT / 'data')
 
 GROQ_API_KEY = _get('GROQ_API_KEY')
 GROQ_API_KEY_BACKUP = _get('GROQ_API_KEY_BACKUP')  # optional: takes over while the first key's limit is used up
+# Optional: a key only for the Coordinator. Groq counts a limit per account, so the Coordinator and the other agents (Scout, Answer, Visualization)
+# no longer share one 8,000-tokens-a-minute limit when this key is from a different account. Left out, the Coordinator uses GROQ_API_KEY.
+GROQ_API_KEY_COORDINATOR = _get('GROQ_API_KEY_COORDINATOR')
 LANGFUSE_PUBLIC_KEY = _get('LANGFUSE_PUBLIC_KEY')
 LANGFUSE_SECRET_KEY = _get('LANGFUSE_SECRET_KEY')
 LANGFUSE_BASE_URL = _get('LANGFUSE_BASE_URL') or _get('LANGFUSE_HOST') or 'https://cloud.langfuse.com'
